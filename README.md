@@ -191,3 +191,36 @@ When the canary's series issue opens (or `configctl legotypes check` reports a s
 A new FreeBSD ABI follows the same steps: set `ABI` (and usually `SERIES`) to the new values and list both trees,
 each under its own ABI (for example `SERVE=FreeBSD:15:amd64/26.7 FreeBSD:16:amd64/27.7`), so a firewall still on
 the old ABI keeps finding its tree.
+
+## Rotating the signing key
+
+A firewall trusts the catalogue's key only through the fingerprint files `os-legotypes` installs in
+`/usr/local/etc/pkg/fingerprints/LegoTypes/trusted/`, and it learns a new one only from a catalogue signed by a key
+it already trusts. So the new fingerprint ships first, signed with the old key, and the key changes after.
+`sign-catalogue.sh` enforces the order: it refuses to sign with a key whose fingerprint is not among
+`vendor/legotypes/src/etc/pkg/fingerprints/LegoTypes/trusted/`.
+
+1. **Make the new key pair**, RSA 4096 like the current one (`openssl genrsa -out key.pem 4096`, then
+   `openssl rsa -in key.pem -pubout -out legotypes-pkg-signing.pub`), on a machine you trust, and keep the private
+   key out of every repository. Its fingerprint is the sha256 of the public key file, byte for byte (`sha256 -q` on
+   FreeBSD, `shasum -a 256` on macOS).
+2. **Ship its fingerprint beside the old one.** Add `trusted/legotypes.<YYYYMMDD>` (the key's date) with the same two
+   lines as the current file, `function: "sha256"` and `fingerprint: "<hex>"`, bump `os-legotypes`' `PLUGIN_VERSION`
+   and publish it (Publishing). It is still signed with the old key.
+3. **Wait for the firewalls to take that `os-legotypes`.** A firewall still on the old one refuses every catalogue
+   signed with the new key, its stamp included.
+4. **Swap the key, in one commit and one change of the secret.** Put the new public key in
+   `keys/legotypes-pkg-signing.pub` and the new private key in the `release` environment's `PKG_SIGNING_KEY`. In the
+   same commit, point the fingerprint test in `tests/run.sh` (the published key against
+   `trusted/legotypes.<date>`) at the new file, and run `bash tests/run.sh`. Then publish one package with a version
+   or revision bump (Publishing): every publish signs the whole catalogue, so the carried-forward releases need no
+   rebuild.
+5. **Update the install page.** <https://legotypes.github.io/install/> (`install/index.html` in
+   `LegoTypes/legotypes.github.io`) shows the fingerprint a new install pins by hand, in the callout and in the
+   bootstrap file's `fingerprint:` line: put the new one in both, and check it against the served key
+   (`fetch -o - https://legotypes.github.io/opnsense-repo/legotypes-pkg-signing.pub | sha256 -q`). Until then, a new
+   install pins the old key and cannot read the catalogue. Update any script of your own that bootstraps the
+   repository the same way.
+6. **Retire the old fingerprint** in a later `os-legotypes`: remove its file from `trusted/`. If the old private key
+   leaked, do steps 1 to 5 at once, and move its file to `revoked/` instead of removing it (pkg, and `os-legotypes`'
+   checks, never trust a revoked fingerprint).
