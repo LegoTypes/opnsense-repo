@@ -2,7 +2,9 @@
 # Copyright (C) 2026 cayossarian
 # plugin-source.sh <package> <dest>
 # The package's directory at COMMIT (the approved commit, 40 lower-case hex digits), for
-# verify-payload.sh to read; nothing in it is run. Prints the directory.
+# verify-payload.sh to read; nothing in it is run. Prints the directory, then COMMIT's root
+# tree (40 lower-case hex digits, as Scripts/version.sh's git rev-parse 'HEAD^{tree}' gives it:
+# the version file's product_tree, which verify-payload.sh checks), one per line.
 # A LegoTypes/plugins row: a blob-less clone of the row's repository into <dest>, which must
 # not exist, with COMMIT checked out; COMMIT must be on the row's branch (an ancestor of its
 # tip), as build-package.sh checks in the VM, so the check holds without the VM. The "." row:
@@ -55,7 +57,10 @@ if [[ $repo == . ]]; then
 		*) die "$path: a $type of mode $mode is not supported" ;;
 		esac
 	done <"$list"
-	printf '%s\n' "$dest/$dir"
+	tree=$(git --no-replace-objects -C "$top" rev-parse --verify --quiet "$COMMIT^{tree}") ||
+		die "cannot read the tree of $COMMIT"
+	[[ $tree =~ ^[0-9a-f]{40}$ ]] || die "the tree of $COMMIT is not 40 lower-case hex digits"
+	printf '%s\n%s\n' "$dest/$dir" "$tree"
 	exit 0
 fi
 
@@ -66,4 +71,7 @@ git -C "$dest" merge-base --is-ancestor "$COMMIT" "refs/remotes/origin/$branch" 
 git -C "$dest" -c advice.detachedHead=false checkout --quiet "$COMMIT"
 [[ $(git -C "$dest" rev-parse HEAD) == "$COMMIT" ]] || die "checked out $(git -C "$dest" rev-parse HEAD), not $COMMIT"
 [[ -d $dest/$dir ]] || die "$repo has no $dir at $COMMIT"
-printf '%s\n' "$dest/$dir"
+tree=$(git --no-replace-objects -C "$dest" rev-parse --verify --quiet "$COMMIT^{tree}") ||
+	die "cannot read the tree of $COMMIT"
+[[ $tree =~ ^[0-9a-f]{40}$ ]] || die "the tree of $COMMIT is not 40 lower-case hex digits"
+printf '%s\n%s\n' "$dest/$dir" "$tree"

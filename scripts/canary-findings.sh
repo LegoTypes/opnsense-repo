@@ -73,7 +73,7 @@ if [[ -f $d/rebased.pkg ]]; then
 	while IFS= read -r l; do
 		[[ -n $l ]] || continue
 		if [[ $as_ok == yes ]]; then
-			grep -qxF -- "$l" <<<"$as" || say MATERIAL "upstream master's framework would change $l"
+			grep -qxF -- "$l" <<<"$as" || say MATERIAL "upstream master's framework would change $l; publish refuses until FRAMEWORK moves (README: The pinned framework)"
 		else
 			say MATERIAL "a build in upstream master's framework differs from the release in $l (the as-published build could not be compared)"
 		fi

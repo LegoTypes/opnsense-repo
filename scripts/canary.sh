@@ -4,7 +4,9 @@
 # each catalogue package fetch its newest release beside the fresh builds, write
 # its findings and keep its issue in step; then the same for the upstream series
 # and FreeBSD ABI, and for verify-payload.sh's copies of opnsense/plugins' Templates/
-# and Keywords/ (canary-constants.sh: in the pinned framework and at upstream master).
+# and Keywords/ (canary-constants.sh: in the pinned framework and at upstream master), and
+# whether publish would refuse the pin (framework-current.sh: upstream master's framework
+# differs from it).
 # Exits 1 if anything was material, so the run fails and GitHub mails the owner; 2 if
 # it cannot run at all.
 # gh takes the repository from GH_REPO and the token from GH_TOKEN.
@@ -69,6 +71,14 @@ series=$(sh "$here/repo.sh" series)
 	[[ -z $constants ]] || printf '%s\n' "$constants"
 	if ((rc > 1)) || { ((rc == 1)) && ! grep -q '^MATERIAL: ' <<<"$constants"; }; then
 		echo "MATERIAL: verify-payload.sh's copies of Templates/ and Keywords/ could not be compared (exit $rc)"
+	fi
+	# publish refuses while upstream master's framework differs from the pin, so the canary says so even when
+	# no package would change
+	rc=0
+	current=$(bash "$here/framework-current.sh") || rc=$?
+	if ((rc != 0)); then
+		[[ -z $current ]] || sed -e 's/^framework: //' -e 's/^/MATERIAL: publish refuses: /' <<<"$current"
+		[[ -n $current ]] || echo "MATERIAL: publish refuses: framework-current.sh said nothing (exit $rc)"
 	fi
 	printf '%s\n' "$facts"
 } >canary/series.findings

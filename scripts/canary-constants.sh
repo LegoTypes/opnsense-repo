@@ -12,7 +12,7 @@
 # the same. The pin must also be an ancestor of master (gh api compare: ahead or identical), or it is
 # MATERIAL: GitHub serves a commit of any fork in the network by its SHA from the upstream's URL. Nothing
 # else is read: no copy of the plugin repository. Nothing read from upstream goes into the lines but plain
-# file names. Templates/version is left out: verify-payload.sh renders the version file itself. Exits 1 if it
+# file names. Templates/version is a copy too: verify-payload.sh renders the version file from it. Exits 1 if it
 # printed a MATERIAL line, 2 if it cannot run, any command failing unexpectedly included (the ERR trap: never 1
 # without a line). A difference fails no publish; a package built from a changed file fails the payload check
 # until the copy is changed in a reviewed commit (README: The canary).
@@ -39,7 +39,7 @@ for c in "${copies[@]}"; do
 			die "verify-payload.sh cannot read its own copy of $c"
 	fi
 done
-declare -A copied=() known=([Templates/version]=1)
+declare -A copied=() known=()
 for c in "${copies[@]}"; do copied[$c]=1; done
 
 pin=$(sh "$here/repo.sh" framework) || die "cannot read the pinned framework"

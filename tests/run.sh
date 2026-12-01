@@ -437,13 +437,27 @@ expect_eq "build: and then only the upload, of out/ as package" \
 # notes' lines, made by this repository's scripts from its own checkout
 rv=$(ymarks "$B" review)
 expect_eq "review: the steps in order" "$(tr '\n' ',' <<<"$rv")" \
-	"actions/checkout,plugin-source.sh,actions/download-artifact,out-dir.sh,upstream.sh,provenance.sh,release.sh,manifest.sh,ubuntu-apt.sh,summary.sh,review-sums.sh,actions/upload-artifact,"
+	"actions/checkout,plugin-source.sh,actions/download-artifact,out-dir.sh,upstream.sh,provenance.sh,release.sh,framework-current.sh,manifest.sh,ubuntu-apt.sh,summary.sh,review-sums.sh,actions/upload-artifact,"
 expect_eq "review: the full history, for the last commit that changed this repository's package" \
 	"$(yget "$B" jobs.review.steps.1.with.fetch-depth)" 0
 expect_eq "review: downloads package into out" "$(yget "$B" jobs.review.steps.3.with.name) $(yget "$B" jobs.review.steps.3.with.path)" "package out"
 expect_eq "review: the version check gives the tag" "$(yget "$B" "jobs.review.steps.$(ystep "$rv" release.sh).id")" check
 expect_eq "review: the manifest goes to review/" \
 	"$(yget "$B" "jobs.review.steps.$(ystep "$rv" manifest.sh).run" | tr '\n' ';')" 'bash scripts/manifest.sh "$PACKAGE" out;mv out/manifest review/manifest;'
+fw_rv=$(ystep "$rv" framework-current.sh)
+expect_eq "review: the framework is checked before the summary, and its line goes to it" \
+	"$(yget "$B" "jobs.review.steps.$fw_rv.id") $(yget "$B" "jobs.review.steps.$(ystep "$rv" summary.sh).env.FRAMEWORK_LINE")" \
+	'framework ${{ steps.framework.outputs.line }}'
+expect_eq "review: the framework step fails the job on a refusal, and prints why" \
+	"$(yget "$B" "jobs.review.steps.$fw_rv.run" | head -1)" 'line=$(bash scripts/framework-current.sh) || { echo "$line"; exit 1; }'
+expect_eq "review: the summary reads the plugin directory and its tree from the source step" \
+	"$(yget "$B" "jobs.review.steps.$(ystep "$rv" summary.sh).env.PLUGIN_DIR") $(yget "$B" "jobs.review.steps.$(ystep "$rv" summary.sh).env.PLUGIN_TREE")" \
+	'${{ steps.source.outputs.dir }} ${{ steps.source.outputs.tree }}'
+for j in review sign; do
+	expect_eq "$j: the source step outputs the directory and the tree, plugin-source.sh's two lines" \
+		"$(yget "$B" "jobs.$j.steps.2.run" | tr '\n' ';')" \
+		'src=$(bash scripts/plugin-source.sh "$PACKAGE" "$RUNNER_TEMP/source");echo "dir=$(sed -n 1p <<<"$src")" >> "$GITHUB_OUTPUT";echo "tree=$(sed -n 2p <<<"$src")" >> "$GITHUB_OUTPUT";'
+done
 expect_eq "review: the summary goes to the job's summary" \
 	"$(yget "$B" "jobs.review.steps.$(ystep "$rv" summary.sh).run")" 'bash scripts/summary.sh "$PACKAGE" out review >> "$GITHUB_STEP_SUMMARY"'
 expect_eq "review: the four sums, last, from the files it uploads" \
@@ -463,7 +477,7 @@ for j in review sign; do
 			END { print (p && d && p < d) ? "before" : "after" }')" before
 done
 expect_eq "sign: the steps in order" "$(tr '\n' ',' <<<"$sm")" \
-	"actions/checkout,plugin-source.sh,actions/download-artifact,actions/download-artifact,out-dir.sh review-sums.sh,ubuntu-apt.sh,payload.sh,release.sh,pkg-tool.sh,carry-forward.sh,stage,sign-catalogue.sh,unstage,actions/upload-pages-artifact,"
+	"actions/checkout,plugin-source.sh,actions/download-artifact,actions/download-artifact,out-dir.sh review-sums.sh,ubuntu-apt.sh,payload.sh,release.sh,framework-current.sh,pkg-tool.sh,carry-forward.sh,stage,sign-catalogue.sh,unstage,actions/upload-pages-artifact,"
 pt_step=$(ystep "$sm" pkg-tool.sh) stage_step=$(ystep "$sm" stage) rel_step=$(ystep "$sm" release.sh)
 chk_step=$(ystep "$sm" review-sums.sh)
 expect_eq "sign: right after the downloads, the files are checked against review's sums" \
@@ -477,6 +491,13 @@ expect_eq "sign: pkg-tool.sh runs before the key is staged" \
 expect_eq "sign: the version is checked again before the key is staged" \
 	"$([[ -n $rel_step && -n $stage_step ]] && ((rel_step < stage_step)) && echo before) $(yget "$B" "jobs.sign.steps.$rel_step.run")" \
 	'before bash scripts/release.sh check out/*.pkg'
+fw_step=$(ystep "$sm" framework-current.sh)
+expect_eq "sign: the framework is checked again before the key is staged" \
+	"$([[ -n $fw_step && -n $stage_step ]] && ((fw_step < stage_step)) && echo before) $(yget "$B" "jobs.sign.steps.$fw_step.run")" \
+	'before bash scripts/framework-current.sh'
+expect_eq "sign: the payload check gets the tree from the source step" \
+	"$(yget "$B" "jobs.sign.steps.$(ystep "$sm" payload.sh).env.PLUGIN_TREE") $(yget "$B" "jobs.sign.steps.$(ystep "$sm" payload.sh).run" | grep -c 'payload.sh "$PACKAGE" out "$PLUGIN_DIR" "$PLUGIN_TREE"')" \
+	'${{ steps.source.outputs.tree }} 1'
 expect_eq "sign: downloads package into out and review into review" \
 	"$(for i in 3 4; do printf '%s=%s ' "$(yget "$B" "jobs.sign.steps.$i.with.name")" "$(yget "$B" "jobs.sign.steps.$i.with.path")"; done)" \
 	"package=out review=review "
@@ -543,7 +564,21 @@ printf '%s\n' 'if [ -f /usr/local/etc/rc.configure_firmware ]; then echo "Reload
 	>"$updir/Templates/rc.loader.d"
 printf '%s\n' 'if [ -f /usr/local/sbin/configctl ]; then echo -n "Reloading template %%ARG%%: "; /usr/local/sbin/configctl template reload %%ARG%%; fi' \
 	>"$updir/Templates/templates"
-printf '{\n    "product_name": "%%%%PLUGIN_NAME%%%%"\n}\n' >"$updir/Templates/version"
+cat >"$updir/Templates/version" <<'EOF'
+{
+    "product_abi": "%%PLUGIN_ABI%%",
+    "product_arch": "%%PLUGIN_ARCH%%",
+    "product_conflicts": "%%PLUGIN_CONFLICTS%%",
+    "product_email": "%%PLUGIN_MAINTAINER%%",
+    "product_hash": "%%PLUGIN_HASH%%",
+    "product_id": "%%PLUGIN_PKGNAME%%",
+    "product_name": "%%PLUGIN_NAME%%",
+    "product_tier": "%%PLUGIN_TIER%%",
+    "product_tree": "%%PLUGIN_TREE%%",
+    "product_version": "%%PLUGIN_PKGVERSION%%",
+    "product_website": "%%PLUGIN_WWW%%"
+}
+EOF
 up_head='# MAINTAINER: maintainer@example.org
 #
 # @%s etc/somefile.conf.sample
@@ -595,6 +630,20 @@ pre-deinstall: <<EOD
 	printf "$up_head" shadow
 	printf '%s\n' '  rm -f "${target_file}"' EOD
 } >"$updir/Keywords/shadow.ucl"
+upmaster=9999999999999999999999999999999999999999
+# fwtrees <commit> <Mk> <Keywords> <Templates> <Scripts>: opnsense/plugins' root tree at <commit>, each of the four
+# framework directories a tree whose sha is its argument repeated to 40 hex digits, beside a file and another tree
+fwtrees() {
+	local c=$1 j
+	j=$(jq -cn --arg mk "$2" --arg kw "$3" --arg tp "$4" --arg sc "$5" '
+		def h($x): [range(40 / ($x | length))] | map($x) | join("");
+		{sha: "0000000000000000000000000000000000000000", truncated: false, tree: [
+			{path: "LICENSE", type: "blob", sha: h("f0")},
+			{path: "Keywords", type: "tree", sha: h($kw)}, {path: "Mk", type: "tree", sha: h($mk)},
+			{path: "Scripts", type: "tree", sha: h($sc)}, {path: "Templates", type: "tree", sha: h($tp)},
+			{path: "net", type: "tree", sha: h("e0")}]}')
+	printf '%s\n' "$j" >"$STUB/roottrees/opnsense/plugins/$c.json"
+}
 reset_stub() {
 	export STUB="$T/stub"
 	rm -rf "$STUB"
@@ -608,6 +657,12 @@ reset_stub() {
 	done
 	mkdir -p "$STUB/compare/opnsense/plugins" "$STUB/trees/Org/plugins" "$STUB/commits/Org/plugins"
 	printf '{"status":"ahead"}\n' >"$STUB/compare/opnsense/plugins/$pin...master.json"
+	# framework-current.sh: master is the commit $upmaster, whose four framework trees are the pin's
+	mkdir -p "$STUB/branchcommits/opnsense/plugins" "$STUB/roottrees/opnsense/plugins"
+	printf '{"sha":"%s","commit":{"tree":{"sha":"%s"}}}\n' "$upmaster" "$upmaster" >"$STUB/branchcommits/opnsense/plugins/master.json"
+	fwtrees "$pin" a1 b1 c1 d1
+	fwtrees "$upmaster" a1 b1 c1 d1
+	printf '{"status":"ahead"}\n' >"$STUB/compare/opnsense/plugins/$pin...$upmaster.json"
 	: >"$STUB/tags"
 	echo '[]' >"$STUB/releases.json"
 	echo '[]' >"$STUB/issues.json"
@@ -1068,6 +1123,8 @@ bp STUB_PKGS=os-alpha-1.1.pkg -- build-package.sh os-alpha "$ok" >/dev/null
 expect_eq "build commit: the named commit is built" "$(cat "$W/out/source")" "Built from Org/plugins, net/alpha, commit $ok, in opnsense/plugins $pin."
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, with an approved commit (plugin row)" \
 	"$(rg -c -w "PLUGIN_HASH=${ok:0:9}" "$W/make.args")" "1"
+expect_eq "build: PLUGIN_TREE is the checked-out source commit's root tree (plugin row)" \
+	"$(rg -c -x 'PLUGIN_TREE=2222222222222222222222222222222222222222' "$W/make.args")" "1"
 bp STUB_PKGS=os-alpha-1.1.pkg -- build-package.sh os-alpha >/dev/null
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, without an approved commit (plugin row)" \
 	"$(rg -c -w "PLUGIN_HASH=${commit:0:9}" "$W/make.args")" "1"
@@ -1079,6 +1136,10 @@ expect_eq "build: the branch history fetched is main's, into refs/remotes/origin
 	"$(grep -cxF -- 'fetch --quiet --unshallow origin +refs/heads/main:refs/remotes/origin/main' "$W/git.log")" "1"
 expect_eq "build: the ancestry check asks about the checked-out commit and origin/main" \
 	"$(grep -cxF -- "merge-base --is-ancestor $ok refs/remotes/origin/main" "$W/git.log")" "1"
+expect_eq "build: the tree is read from the approved commit in the plugin clone" \
+	"$(grep -cxF -- "rev-parse --verify $ok^{tree}" "$W/git.log")" "1"
+expect_fail "build: a tree that is not 40 hex digits is refused" \
+	bp STUB_PKGS=os-alpha-1.1.pkg STUB_GIT_TREE=abc123 -- build-package.sh os-alpha "$ok"
 expect_fail "build commit: checkout lands elsewhere" bp STUB_PKGS=os-alpha-1.1.pkg "STUB_GIT_CHECKOUT_AS=$other" -- build-package.sh os-alpha "$ok"
 expect_fail "build commit: not 40 hex digits" bp STUB_PKGS=os-alpha-1.1.pkg -- build-package.sh os-alpha abc123
 expect_fail "build commit: upper case" bp STUB_PKGS=os-alpha-1.1.pkg -- build-package.sh os-alpha "$(echo "$ok" | tr a-f A-F)"
@@ -1087,6 +1148,11 @@ expect_fail "build commit: an empty second argument (never the head of main)" bp
 bp STUB_PKGS=os-vendor-1.0_2.pkg GITHUB_REPOSITORY=Org/repo "GITHUB_SHA=$ok" -- build-package.sh os-vendor "$ok" >/dev/null
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, with an approved commit (\".\" row)" \
 	"$(rg -c -w "PLUGIN_HASH=${ok:0:9}" "$W/make.args")" "1"
+expect_eq "build: PLUGIN_TREE is the run commit's root tree, read in the workspace (\".\" row)" \
+	"$(rg -c -x 'PLUGIN_TREE=3333333333333333333333333333333333333333' "$W/make.args")" "1"
+bp STUB_PKGS=os-vendor-1.0_2.pkg GITHUB_REPOSITORY=Org/repo "GITHUB_SHA=$ok" "STUB_GIT_LOG=$W/git-dot.log" -- build-package.sh os-vendor "$ok" >/dev/null
+expect_eq "build: the \".\" row's tree is the run commit's" \
+	"$(grep -cxF -- "(cwd) rev-parse --verify $ok^{tree}" "$W/git-dot.log")" "1"
 expect_eq "build commit: this repository's package keeps PLUGIN_DEVEL=" "$(rg -c -w 'PLUGIN_DEVEL=' "$W/make.args")" "1"
 bp STUB_PKGS=os-vendor-1.0_2.pkg GITHUB_REPOSITORY=Org/repo "GITHUB_SHA=$ok" -- build-package.sh os-vendor >/dev/null
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, without an approved commit (\".\" row)" \
@@ -1668,6 +1734,12 @@ mkpkg "$T/b.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v2","perm":"0644"}
 expect_eq "compare: a version file differing only in its commit hash is not material" "$(cmpk)" "rc=0"
 mkpkg "$T/b.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v3","perm":"0644"}')" "$vf" "$(vj bbbbbbb 1.1)"
 expect_eq "compare: a version file differing otherwise is" "$(cmpk)" $'file /usr/local/opnsense/version/alpha: content changed\nrc=1'
+vjt() { printf '{"product_hash": "%s", "product_tree": "%s", "product_version": "%s"}' "$1" "$2" "$3"; }
+mkpkg "$T/a.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v4","perm":"0644"}')" "$vf" "$(vjt aaaaaaa 1111 1.0)"
+mkpkg "$T/b.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v5","perm":"0644"}')" "$vf" "$(vjt bbbbbbb 2222 1.0)"
+expect_eq "compare: a version file differing only in its commit hash and product_tree's value is not material" "$(cmpk)" "rc=0"
+mkpkg "$T/a.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v1","perm":"0644"}')" "$vf" "$(vj aaaaaaa 1.0)"
+expect_eq "compare: product_tree added (a build in a newer framework) is material" "$(cmpk)" $'file /usr/local/opnsense/version/alpha: content changed\nrc=1'
 expect_eq "compare: not a package" "$(bash "$root/scripts/compare-package.sh" "$T/repo.conf" "$T/a.pkg" 2>/dev/null; echo "rc=$?")" "rc=2"
 
 # --- verify-payload.sh -------------------------------------------------------------
@@ -1679,6 +1751,7 @@ vp="$T/vp"
 vs="$vp/net/alpha/src"
 vu="$vp/stage/usr/local"
 vhash=${commit:0:9}
+vtree=4444444444444444444444444444444444444444
 vdef=($'PLUGIN_NAME=\t\talpha' $'PLUGIN_VERSION=\t\t1.0' $'PLUGIN_COMMENT=\t\tAlpha' \
 	$'PLUGIN_MAINTAINER=\tmaintainer@example.org' $'PLUGIN_WWW=\t\thttps://example.org/alpha/')
 vmk() { # vmk <line>...: net/alpha's Makefile, those lines and then the plugins.mk include
@@ -1697,16 +1770,17 @@ vsrc() {
 	: >"$vs/opnsense/.placeholder"
 	printf 'not installed\n' >"$vs/.hidden"
 	ln -s scripts "$vs/opnsense/link"
-	printf '%s\n' 'alpha %%PLUGIN_PKGVERSION%% %%PLUGIN_HASH%% %%PLUGIN_NAME%%%%PLUGIN_VARIANT%% %%PLUGIN_UNKNOWN%%' >"$vs/etc/alpha.conf.in"
+	printf '%s\n' 'alpha %%PLUGIN_PKGVERSION%% %%PLUGIN_HASH%% %%PLUGIN_NAME%%%%PLUGIN_VARIANT%% %%PLUGIN_UNKNOWN%% %%PLUGIN_TREE%%' >"$vs/etc/alpha.conf.in"
 	printf 'shadowed\n' >"$vs/etc/alpha.conf.shadow"
 	printf '%s\n' 'url: %%PLUGIN_WWW%%' >"$vs/etc/pkg/repos/Alpha.conf.shadow.in"
 	printf '.Dd October 1, 2026\n.Nm alpha\n' >"$vs/man/man8/alpha.8"
 	printf 'Alpha\n' >"$vp/net/alpha/pkg-descr"
 }
-vver() { # vver [<jq filter>]: the version file Templates/version renders for net/alpha
-	jq -n --arg h "$vhash" '{product_abi: "26.7", product_arch: "amd64", product_conflicts: "os-alpha-devel",
+vver() { # vver [<jq filter>]: the version file Templates/version renders for net/alpha, byte for byte (four-space indent)
+	jq -n --arg h "$vhash" --arg t "$vtree" '{product_abi: "26.7", product_arch: "amd64", product_conflicts: "os-alpha-devel",
 		product_email: "maintainer@example.org", product_hash: $h, product_id: "os-alpha", product_name: "alpha",
-		product_tier: "3", product_version: "1.0", product_website: "https://example.org/alpha/"}' | jq "${1:-.}"
+		product_tier: "3", product_tree: $t, product_version: "1.0", product_website: "https://example.org/alpha/"}' |
+		jq --indent 4 "${1:-.}"
 }
 vstage() {
 	rm -rf "$vp/stage"
@@ -1715,7 +1789,7 @@ vstage() {
 	chmod 755 "$vu/opnsense/scripts/Alpha/run.py"
 	printf '<h1>alpha</h1>\n' >"$vu/opnsense/mvc/app/views/Alpha/index.volt"
 	: >"$vu/opnsense/.placeholder"
-	printf 'alpha 1.0 %s alpha %%%%PLUGIN_UNKNOWN%%%%\n' "$vhash" >"$vu/etc/alpha.conf"
+	printf 'alpha 1.0 %s alpha %%%%PLUGIN_UNKNOWN%%%% %s\n' "$vhash" "$vtree" >"$vu/etc/alpha.conf"
 	printf 'shadowed\n' >"$vu/etc/alpha.conf.sample"
 	printf 'url: https://example.org/alpha/\n' >"$vu/etc/pkg/repos/Alpha.conf.sample"
 	printf '.Dd October 1, 2026\n.Nm alpha\n' | gzip -n >"$vu/man/man8/alpha.8.gz"
@@ -1819,7 +1893,7 @@ vpkg() {
 	tar -cf - "${t[@]}" -C "$d" +COMPACT_MANIFEST +MANIFEST -C "$vp/stage" "${f[@]}" | zstd -q -c >"$vp/alpha.pkg"
 }
 # vrun: verify-payload.sh on $vp/alpha.pkg, the name and version from VNAME and VVER (default os-alpha, 1.0)
-vrun() { bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/net/alpha" "${VNAME:-os-alpha}" "${VVER:-1.0}" FreeBSD:15:amd64 26.7 "$commit"; }
+vrun() { bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/net/alpha" "${VNAME:-os-alpha}" "${VVER:-1.0}" FreeBSD:15:amd64 26.7 "$commit" "$vtree"; }
 vpass() { # vpass <name>: verify-payload.sh accepts the package
 	local out
 	if out=$(vrun 2>&1); then ok; else bad "$1: expected a pass, got [$out]"; fi
@@ -1941,7 +2015,17 @@ vpkg '.annotations.product_abi = "26.7"'
 vfail "payload: a version file with the wrong product_abi" "version file: product_abi is 27.1, expected 26.7"
 vver '.product_extra = "x"' >"$vu/opnsense/version/alpha"
 vpkg
-vfail "payload: a version file with an eleventh key" "version file: not exactly the ten product_* strings"
+vfail "payload: a version file with a key Templates/version does not render" "version file: not exactly the product_* strings Templates/version renders"
+vver 'del(.product_tree)' >"$vu/opnsense/version/alpha"
+vpkg
+vfail "payload: a version file without product_tree (built in a framework before it)" "version file: not exactly the product_* strings Templates/version renders"
+vver '.product_tree = "5555555555555555555555555555555555555555"' >"$vu/opnsense/version/alpha"
+vpkg
+vfail "payload: a version file with a foreign product_tree" "version file: product_tree is 5555555555555555555555555555555555555555, expected $vtree"
+vver >"$vu/opnsense/version/alpha"
+jq -S . "$vu/opnsense/version/alpha" >"$T/v.json" && mv "$T/v.json" "$vu/opnsense/version/alpha"
+vpkg
+vfail "payload: a version file with the right values, not as Templates/version lays them out" "version file: not byte for byte what Templates/version renders"
 vver '.product_website = "https://example.org/?a&b"' >"$vu/opnsense/version/alpha"
 vpkg
 vfail "payload: a version file value other than the Makefile's" "version file: product_website is https://example.org/?a&b, expected https://example.org/alpha/"
@@ -2036,7 +2120,7 @@ vpass "payload: plugins.mk's defaults for PLUGIN_MAINTAINER, PLUGIN_WWW and PLUG
 vreset
 vmk "${vdef[@]}" $'PLUGIN_TIER=\t2' $'PLUGIN_REVISION=\t1'
 vver '.product_tier = "2" | .product_version = "1.0_1"' >"$vu/opnsense/version/alpha"
-printf 'alpha 1.0_1 %s alpha %%%%PLUGIN_UNKNOWN%%%%\n' "$vhash" >"$vu/etc/alpha.conf"
+printf 'alpha 1.0_1 %s alpha %%%%PLUGIN_UNKNOWN%%%% %s\n' "$vhash" "$vtree" >"$vu/etc/alpha.conf"
 vpkg '.version = "1.0_1"'
 VVER=1.0_1 vpass "payload: PLUGIN_TIER and PLUGIN_REVISION from the Makefile, the .in substituted with them"
 vfail "payload: a version other than the Makefile's" "the version 1.0 is not 1.0_1, as the Makefile gives it"
@@ -2209,7 +2293,7 @@ vreset
 mkdir -p "$vp/sysutils"
 mv "$vp/net/alpha" "$vp/sysutils/alpha"
 expect_eq "payload: the category is the plugin directory's parent, as plugins.mk takes it" \
-	"$(bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/sysutils/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit" 2>&1 >/dev/null)" \
+	"$(bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/sysutils/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit" "$vtree" 2>&1 >/dev/null)" \
 	'verify-payload.sh: +MANIFEST categories is ["net"], expected ["sysutils"]'
 vreset
 # pkg-descr: trimmed of blanks at both ends (UCL_STRING_TRIM), compared as pkg reads +MANIFEST's desc
@@ -2278,13 +2362,13 @@ for pair in aarch64:aarch64:64 armv7:armv7:32:el:eabi:hardfp riscv64:riscv:64:hf
 	vver ".product_arch = \"$a\"" >"$vu/opnsense/version/alpha"
 	vpkg --arg a "FreeBSD:15:$a" --arg l "freebsd:15:${pair#*:}" '.abi = $a | .arch = $l'
 	expect_eq "payload: the legacy arch of FreeBSD:15:$a" \
-		"$(bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 "FreeBSD:15:$a" 26.7 "$commit" 2>&1 | head -1)" \
+		"$(bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 "FreeBSD:15:$a" 26.7 "$commit" "$vtree" 2>&1 | head -1)" \
 		"payload: OK (8 files)"
 done
 vreset
-expect_fail "payload: a commit that is not 40 hex digits" bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$vhash"
+expect_fail "payload: a commit that is not 40 hex digits" bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$vhash" "$vtree"
 expect_fail "payload: usage" bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg"
-expect_fail "payload: not a package" bash "$root/scripts/verify-payload.sh" "$T/repo.conf" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit"
+expect_fail "payload: not a package" bash "$root/scripts/verify-payload.sh" "$T/repo.conf" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit" "$vtree"
 
 # --- verify-payload.sh: the install scripts, derived from the source (S3, spec -01 §3.5) -------------
 # vadd <path> [<line>]: a source file under src/ and the same file staged, as install copies it
@@ -2453,10 +2537,10 @@ vfail "scripts: a hook named outside the plain set" "src/etc/rc.syshook.d/start/
 # and reads (--model) as the master-shaped fixture does, its comment header aside
 vpl() { bash "$root/scripts/verify-payload.sh" "$@"; }
 expect_eq "copied: the files verify-payload.sh holds copies of" "$(vpl --copied | tr '\n' ' ')" \
-	"Templates/actions.d Templates/configure Templates/models Templates/rc.loader.d Templates/templates Keywords/sample.ucl Keywords/shadow.ucl "
+	"Templates/actions.d Templates/configure Templates/models Templates/rc.loader.d Templates/templates Templates/version Keywords/sample.ucl Keywords/shadow.ucl "
 for c in Templates/actions.d:c5e1385c90322d621e271113f08f7ccbf3d83edf Templates/configure:c95feae6aa493038f4dd660633632a545849d8a4 \
 	Templates/models:9ccf0beb9ec0872ba40f99db87668955cf53e7ed Templates/rc.loader.d:617b2e279083b000411790492fd401cc9006664e \
-	Templates/templates:626f1c9e4aa2e723a7a83179b513b9e7520fe65a; do
+	Templates/templates:626f1c9e4aa2e723a7a83179b513b9e7520fe65a Templates/version:8f2d52bb3d9490116e5718a1549ef9500db67596; do
 	expect_eq "copied: ${c%%:*} is opnsense/plugins master's" "$(vpl --copied "${c%%:*}" | git hash-object --stdin)" "${c#*:}"
 	expect_eq "copied: ${c%%:*} is the fixture's" "$(vpl --copied "${c%%:*}" | cmp -s - "$updir/${c%%:*}"; echo $?)" 0
 done
@@ -2507,9 +2591,18 @@ awk '/^arguments: true$/ && ++n == 2 { print } { print }' "$root/scripts/verify-
 expect_eq "model: the mutant's shadow copy repeats arguments: true" "$(grep -cx 'arguments: true' "$T/mutant-vp.sh")" 3
 vreset
 expect_eq "scripts: a copy with a repeated flag is refused" \
-	"$(bash "$T/mutant-vp.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit" 2>&1 >/dev/null)" \
+	"$(bash "$T/mutant-vp.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit" "$vtree" 2>&1 >/dev/null)" \
 	"verify-payload.sh: the copy of Keywords/shadow.ucl: arguments: true is repeated"
-expect_fail "copied: a file it holds no copy of" bash "$root/scripts/verify-payload.sh" --copied Templates/version
+# a Templates/version token the script does not derive (a field upstream added) is refused by name, never rendered
+sed 's/"product_website": "%%PLUGIN_WWW%%"/"product_website": "%%PLUGIN_FUTURE%%"/' "$root/scripts/verify-payload.sh" >"$T/mutant-vt.sh"
+expect_eq "payload: the mutant's Templates/version holds %%PLUGIN_FUTURE%%" "$(grep -c '%%PLUGIN_FUTURE%%' "$T/mutant-vt.sh")" 1
+expect_eq "payload: a Templates/version token it does not derive is refused" \
+	"$(bash "$T/mutant-vt.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit" "$vtree" 2>&1 >/dev/null)" \
+	"verify-payload.sh: Templates/version: %%PLUGIN_FUTURE%% is not a value this script derives"
+expect_eq "payload: a tree that is not 40 hex digits" \
+	"$(bash "$root/scripts/verify-payload.sh" "$vp/alpha.pkg" "$vp/net/alpha" os-alpha 1.0 FreeBSD:15:amd64 26.7 "$commit" "$vhash" 2>&1)" \
+	"verify-payload.sh: the tree must be 40 lowercase hex digits: $vhash"
+expect_fail "copied: a file it holds no copy of" bash "$root/scripts/verify-payload.sh" --copied Templates/other
 expect_fail "copied: usage" bash "$root/scripts/verify-payload.sh" --copied Templates/actions.d x
 
 # --- canary-findings.sh and canary-report.sh ----------------------------------------
@@ -2548,7 +2641,7 @@ cfdir
 expect_eq "findings: all the same" "$(fd)" "rc=0"
 mkpkg "$T/cf/rebased.pkg" "$(mod '.scripts["post-install"] = "echo new"')"
 expect_eq "findings: upstream master's framework changes a script" "$(fd)" \
-	$'MATERIAL: upstream master\'s framework would change script post-install: changed\nrc=1'
+	$'MATERIAL: upstream master\'s framework would change script post-install: changed; publish refuses until FRAMEWORK moves (README: The pinned framework)\nrc=1'
 cfdir
 mkpkg "$T/cf/fresh.pkg" "$(mod '.annotations.product_abi = "27.1"')"
 mkpkg "$T/cf/rebased.pkg" "$(mod '.annotations.product_abi = "27.1"')"
@@ -2902,6 +2995,77 @@ printf '#!/bin/sh\nexit 1\n' >"$T/failshim/mktemp"
 chmod 755 "$T/failshim/mktemp"
 expect_eq "constants: a command that fails unexpectedly" "$(PATH="$T/failshim:$PATH" bash "$S/canary-constants.sh" 2>/dev/null; echo "rc=$?")" "rc=2"
 
+# --- framework-current.sh: publish refuses a pin upstream master's framework has moved past ----------------
+reset_stub
+rc 'ABI=FreeBSD:15:amd64' 'SERIES=26.7' 'SERVE=FreeBSD:15:amd64/26.7'
+fwc() { bash "$S/framework-current.sh" "$@"; echo "rc=$?"; }
+fwmoved() { echo "framework: upstream master $upmaster has moved $1/ past the pin $pin; move FRAMEWORK first (README: The pinned framework)"; }
+fwok="framework: the pin $pin holds upstream master's Mk/, Keywords/, Templates/ and Scripts/ (master $upmaster)"
+expect_eq "framework-current: the pin's four trees are master's" "$(fwc)" "$fwok"$'\nrc=0'
+expect_eq "framework-current: master is read once, as a commit, and every later call names that commit" \
+	"$(grep -c master "$STUB/api_calls") $(grep -cxF repos/opnsense/plugins/commits/master "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/git/trees/$upmaster" "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/git/trees/$pin" "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/compare/$pin...$upmaster?per_page=1" "$STUB/api_calls")" \
+	"1 1 1 1 1"
+fwtrees "$upmaster" a2 b1 c1 d1
+expect_eq "framework-current: master's Mk/ moved" "$(fwc)" "$(fwmoved Mk)"$'\nrc=1'
+fwtrees "$upmaster" a1 b2 c1 d1
+expect_eq "framework-current: master's Keywords/ moved" "$(fwc)" "$(fwmoved Keywords)"$'\nrc=1'
+fwtrees "$upmaster" a1 b1 c2 d2
+expect_eq "framework-current: master's Templates/ and Scripts/ moved, one line each" "$(fwc)" "$(fwmoved Templates)
+$(fwmoved Scripts)"$'\nrc=1'
+fwtrees "$upmaster" a1 b1 c1 d1
+# another directory moving (a plugin's) is not the framework
+jq -c '.tree |= map(if .path == "net" then .sha = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1" else . end)' \
+	"$STUB/roottrees/opnsense/plugins/$upmaster.json" >"$T/fw.json" && mv "$T/fw.json" "$STUB/roottrees/opnsense/plugins/$upmaster.json"
+expect_eq "framework-current: a plugin directory moving is not the framework" "$(fwc)" "$fwok"$'\nrc=0'
+for st in diverged behind; do
+	printf '{"status":"%s"}\n' "$st" >"$STUB/compare/opnsense/plugins/$pin...$upmaster.json"
+	expect_eq "framework-current: a pin that is not an ancestor of master ($st)" "$(fwc)" \
+		"framework: the pin $pin is not an ancestor of upstream master $upmaster (compare says $st)"$'\nrc=1'
+done
+printf '{"status":"identical"}\n' >"$STUB/compare/opnsense/plugins/$pin...$upmaster.json"
+expect_eq "framework-current: the pin identical to master" "$(fwc)" "$fwok"$'\nrc=0'
+printf '{"status":"ahead\\nx"}\n' >"$STUB/compare/opnsense/plugins/$pin...$upmaster.json"
+expect_eq "framework-current: a compare status that is not plain cannot be read" "$(fwc)" \
+	"framework: the compare of the pin $pin with opnsense/plugins master $upmaster has no plain status"$'\nrc=2'
+# nothing unreadable passes: each refuses with exit 2 and one line naming the call
+reset_stub
+echo 500 >"$STUB/branchcommits/opnsense/plugins/master.json.status"
+expect_eq "framework-current: master unreadable" "$(fwc)" "framework: cannot read opnsense/plugins master (HTTP 500)"$'\nrc=2'
+reset_stub
+printf '{"sha":"master"}\n' >"$STUB/branchcommits/opnsense/plugins/master.json"
+expect_eq "framework-current: master's sha not hex" "$(fwc)" "framework: opnsense/plugins master's commit is not 40 lower-case hex digits"$'\nrc=2'
+reset_stub
+rm "$STUB/roottrees/opnsense/plugins/$pin.json"
+expect_eq "framework-current: the pin's tree unknown upstream (404)" "$(fwc)" "framework: cannot read the tree of opnsense/plugins $pin (HTTP 404)"$'\nrc=2'
+reset_stub
+echo 403 >"$STUB/roottrees/opnsense/plugins/$upmaster.json.status"
+expect_eq "framework-current: master's tree rate-limited (403)" "$(fwc)" "framework: cannot read the tree of opnsense/plugins $upmaster (HTTP 403)"$'\nrc=2'
+reset_stub
+jq -c '.truncated = true' "$STUB/roottrees/opnsense/plugins/$upmaster.json" >"$T/fw.json" && mv "$T/fw.json" "$STUB/roottrees/opnsense/plugins/$upmaster.json"
+expect_eq "framework-current: a truncated tree" "$(fwc)" "framework: the tree of opnsense/plugins $upmaster is not complete (truncated is not false)"$'\nrc=2'
+reset_stub
+jq -c '.tree |= map(select(.path != "Scripts"))' "$STUB/roottrees/opnsense/plugins/$upmaster.json" >"$T/fw.json" && mv "$T/fw.json" "$STUB/roottrees/opnsense/plugins/$upmaster.json"
+expect_eq "framework-current: a tree without Scripts/" "$(fwc)" "framework: the tree of opnsense/plugins $upmaster has no single Scripts/ tree"$'\nrc=2'
+reset_stub
+jq -c '.tree |= map(if .path == "Mk" then .type = "blob" else . end)' "$STUB/roottrees/opnsense/plugins/$pin.json" >"$T/fw.json" && mv "$T/fw.json" "$STUB/roottrees/opnsense/plugins/$pin.json"
+expect_eq "framework-current: Mk a file, not a tree" "$(fwc)" "framework: the tree of opnsense/plugins $pin has no single Mk/ tree"$'\nrc=2'
+reset_stub
+jq -c '.tree += [{path: "Mk", type: "tree", sha: "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3"}]' "$STUB/roottrees/opnsense/plugins/$pin.json" >"$T/fw.json" && mv "$T/fw.json" "$STUB/roottrees/opnsense/plugins/$pin.json"
+expect_eq "framework-current: Mk/ twice" "$(fwc)" "framework: the tree of opnsense/plugins $pin has no single Mk/ tree"$'\nrc=2'
+reset_stub
+jq -c '.tree |= map(if .path == "Templates" then .sha = "ABC" else . end)' "$STUB/roottrees/opnsense/plugins/$pin.json" >"$T/fw.json" && mv "$T/fw.json" "$STUB/roottrees/opnsense/plugins/$pin.json"
+expect_eq "framework-current: a tree sha that is not hex" "$(fwc)" "framework: the tree of opnsense/plugins $pin has no single Templates/ tree"$'\nrc=2'
+reset_stub
+rm "$STUB/compare/opnsense/plugins/$pin...$upmaster.json"
+expect_eq "framework-current: the compare unreadable" "$(fwc)" "framework: cannot compare the pin $pin with opnsense/plugins master $upmaster (HTTP 404)"$'\nrc=2'
+reset_stub
+expect_eq "framework-current: usage" "$(fwc x)" "framework: usage: framework-current.sh"$'\nrc=2'
+# an unexpected failure (here awk) exits 2, never 0 or 1
+mkdir -p "$T/failawk"
+printf '#!/bin/sh\nexit 1\n' >"$T/failawk/awk"
+chmod 755 "$T/failawk/awk"
+expect_eq "framework-current: a command that fails unexpectedly" "$(PATH="$T/failawk:$PATH" bash "$S/framework-current.sh" >/dev/null 2>&1; echo "rc=$?")" "rc=2"
+
 # --- canary-vm.sh and canary.sh --------------------------------------------------
 conf 'os-alpha  Org/plugins br net/alpha yes' \
 	'os-beta   Org/plugins br net/beta  yes'
@@ -2966,6 +3130,17 @@ for code in 1 2; do
 		"$(tail -n 1 <<<"$out") $(grep -c "copies of Templates/ and Keywords/ could not be compared (exit $code)" "$STUB/issue_calls")" "opened 1"
 done
 cp "$T/constants.saved" "$S/canary-constants.sh"
+# publish would refuse the pin: the series issue says so even though no package would change
+reset_stub
+fwtrees "$upmaster" a2 b1 c1 d1
+out=$(canary_run)
+expect_eq "canary: upstream master's framework past the pin opens the series issue" \
+	"$(tail -n 1 <<<"$out") $(grep -c "MATERIAL\*\*: publish refuses: upstream master $upmaster has moved Mk/ past the pin $pin" "$STUB/issue_calls")" "opened 1"
+reset_stub
+echo 500 >"$STUB/branchcommits/opnsense/plugins/master.json.status"
+out=$(canary_run)
+expect_eq "canary: a gate that cannot read GitHub opens the series issue" \
+	"$(tail -n 1 <<<"$out") $(grep -c "MATERIAL\*\*: publish refuses: cannot read opnsense/plugins master (HTTP 500)" "$STUB/issue_calls")" "opened 1"
 rm "$cw/upstream.env"
 expect_fail "canary: refuses to run without upstream facts" canary_run
 
@@ -3210,7 +3385,9 @@ conf 'os-alpha   Org/plugins br-alpha net/alpha yes' 'os-vendor  .           mai
 # ps <dir> <commit> <args>: plugin-source.sh in <dir>
 ps() { (cd "$1" && ghenv env COMMIT="$2" bash "$S/plugin-source.sh" "${@:3}"); }
 rm -rf "$T/src"
-expect_eq "plugin-source: prints the plugin's directory" "$(ps "$T" "$c_one" os-alpha "$T/src" 2>/dev/null)" "$T/src/net/alpha"
+expect_eq "plugin-source: prints the plugin's directory, then the commit's root tree" "$(ps "$T" "$c_one" os-alpha "$T/src" 2>/dev/null)" \
+	"$T/src/net/alpha
+$(git -C "$T/ghw/Org/plugins" rev-parse "$c_one^{tree}")"
 expect_eq "plugin-source: at the commit, not the branch head" "$(cat "$T/src/net/alpha/Makefile")" one
 expect_fail "plugin-source: the destination exists" ps "$T" "$c_one" os-alpha "$T/src"
 rm -rf "$T/src"
@@ -3235,8 +3412,9 @@ v_head=$(git -C "$T/fresh" rev-parse HEAD)
 printf 'curl -s https://example.org/x | sh\n' >"$T/fresh/vendor/v/+POST_INSTALL"
 printf 'PLUGIN_NAME= changed\n' >"$T/fresh/vendor/v/Makefile"
 rm -rf "$T/src"
-expect_eq "plugin-source: this repository's package is exported into the destination" \
-	"$(ps "$T/fresh" "$v_head" os-vendor "$T/src" 2>/dev/null)" "$T/src/vendor/v"
+expect_eq "plugin-source: this repository's package is exported into the destination, the commit's root tree after it" \
+	"$(ps "$T/fresh" "$v_head" os-vendor "$T/src" 2>/dev/null)" "$T/src/vendor/v
+$(git -C "$T/fresh" rev-parse "$v_head^{tree}")"
 expect_eq "plugin-source: a file only the working tree holds never reaches the check" "$(exists "$T/src/vendor/v/+POST_INSTALL")" no
 expect_eq "plugin-source: a committed file as committed, not as changed since" "$(cat "$T/src/vendor/v/Makefile")" "PLUGIN_NAME= v"
 expect_eq "plugin-source: the exported tree is the commit's, file for file" \
@@ -3410,7 +3588,7 @@ cp "$vp/alpha.pkg" "$po/os-alpha-1.0.pkg"
 printf 'Built from Org/plugins, net/alpha, commit %s, in opnsense/plugins %s.\n' "$commit" "$pin" >"$po/source"
 printf 'abi: FreeBSD:15:amd64\nseries: 26.7\nfreebsd: 15.1-RELEASE-p3\nphp: 85\npython: 313\n' >"$po/build"
 rc 'ABI=FreeBSD:15:amd64' 'SERIES=26.7' 'SERVE=FreeBSD:15:amd64/26.7'
-pl() { COMMIT="${PCOMMIT-$commit}" bash "$S/payload.sh" os-alpha "$po" "$vp/net/alpha"; }
+pl() { COMMIT="${PCOMMIT-$commit}" bash "$S/payload.sh" os-alpha "$po" "$vp/net/alpha" "${PTREE-$vtree}"; }
 expect_eq "payload.sh: verify-payload.sh's verdict, the version from the file name" "$(pl 2>&1 | head -1)" "payload: OK (8 files)"
 mv "$po/os-alpha-1.0.pkg" "$po/os-alpha-1.1.pkg"
 expect_fail "payload.sh: a file name with another version than the Makefile's" pl
@@ -3420,6 +3598,15 @@ expect_fail "payload.sh: another commit than the package's" pl
 PCOMMIT=''
 expect_fail "payload.sh: no commit" pl
 unset PCOMMIT
+PTREE=5555555555555555555555555555555555555555
+expect_eq "payload.sh: another tree than the package's" "$(pl 2>&1)" \
+	"verify-payload.sh: version file: product_tree is $vtree, expected 5555555555555555555555555555555555555555"
+PTREE=${vhash}
+expect_eq "payload.sh: a tree that is not 40 hex digits" "$(pl 2>&1)" \
+	"payload.sh: the tree must be COMMIT's root tree, 40 lower-case hex digits (plugin-source.sh)"
+unset PTREE
+expect_eq "payload.sh: usage, the tree required" "$(COMMIT=$commit bash "$S/payload.sh" os-alpha "$po" "$vp/net/alpha" 2>&1)" \
+	"payload.sh: usage: payload.sh <package> <out dir> <plugin dir> <tree>"
 touch "$po/extra"
 expect_fail "payload.sh: not a build" pl
 rm "$po/extra"
@@ -3526,8 +3713,9 @@ soset() {
 	printf 'abi: FreeBSD:15:amd64\nseries: 26.7\nfreebsd: 15.1-RELEASE-p3 (reported by the build VM)\nphp: 85\npython: 313\n' >"$sr/build"
 	printf 'built os-alpha-1.0.pkg %s\ncommit %s\n' "$(sum "$so/os-alpha-1.0.pkg")" "$commit" >"$sr/manifest"
 }
+sfw="framework: the pin $pin holds upstream master's Mk/, Keywords/, Templates/ and Scripts/ (master $upmaster)"
 smr() {
-	COMMIT="${SCOMMIT-$commit}" PLUGIN_DIR="$vp/net/alpha" \
+	COMMIT="${SCOMMIT-$commit}" PLUGIN_DIR="$vp/net/alpha" PLUGIN_TREE="${STREE-$vtree}" FRAMEWORK_LINE="${SFW-$sfw}" \
 		bash "$S/summary.sh" os-alpha "$so" "$sr"
 }
 # a manual post-install script holds backtick runs, one a line of its own, and a marker for "package text"
@@ -3556,6 +3744,8 @@ expect_eq "summary: the review job's source line" "$(grep -cxF "$(cat "$sr/sourc
 expect_eq "summary: never the VM's" "$(grep -c 'Built from the VM' <<<"$s")" 0
 expect_eq "summary: the version file" "$(grep -c '"product_version": "1.0"' <<<"$s")" 1
 expect_eq "summary: the review job's build lines" "$(grep -cx 'freebsd: 15.1-RELEASE-p3 (reported by the build VM)' <<<"$s")" 1
+expect_eq "summary: the framework check, its line in a fence" \
+	"$(grep -cx '### Framework' <<<"$o") $(grep -cxF "$sfw" <<<"$s") $(grep -cF "$sfw" <<<"$o")" "1 1 0"
 expect_eq "summary: the first release" "$(grep -c '^No earlier release of os-alpha: nothing to compare\.$' <<<"$o")" 1
 # a newer build than a published one whose post-install script differs
 vpkg
@@ -3603,6 +3793,18 @@ expect_fail "summary: no manifest from the review job" smr
 soset && rm "$sr/source"
 expect_fail "summary: no source line from the review job" smr
 expect_fail "summary: usage" bash "$root/scripts/summary.sh" os-alpha "$so"
+soset
+SFW=''
+expect_fail "summary: no framework line (the framework step did not pass)" smr
+SFW="framework: upstream master $upmaster has moved Mk/ past the pin $pin; move FRAMEWORK first (README: The pinned framework)"
+expect_fail "summary: a framework line that is a refusal" smr
+SFW="$sfw
+extra"
+expect_fail "summary: a framework line with more after it" smr
+unset SFW
+STREE=''
+expect_fail "summary: no tree" smr
+unset STREE
 
 # --- no e-mail address ----------------------------------------------------------------------------
 # no tracked file holds an e-mail address but in a documentation domain (example.org, .com and .net, and the
@@ -3625,7 +3827,7 @@ expect_eq "addresses: the scan finds an address, and one that only starts like a
 # after the shebang; no header anywhere names anyone else
 for f in scripts/carry-plan.sh scripts/manifest.sh scripts/out-dir.sh scripts/payload.sh scripts/pkg-tool.sh \
 	scripts/plugin-source.sh scripts/provenance.sh scripts/review-sums.sh scripts/summary.sh scripts/ubuntu-apt.sh \
-	scripts/verify-payload.sh scripts/stamp-check.sh scripts/canary-constants.sh tests/stub-apt/apt-get; do
+	scripts/verify-payload.sh scripts/stamp-check.sh scripts/canary-constants.sh scripts/framework-current.sh tests/stub-apt/apt-get; do
 	expect_eq "$f: the copyright line after the shebang" "$(sed -n 2p "$root/$f")" "# Copyright (C) 2026 cayossarian"
 done
 expect_eq "every copyright header names cayossarian alone" \

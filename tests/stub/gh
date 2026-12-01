@@ -16,6 +16,10 @@
 #                        gh api repos/<owner>/<repository>/git/trees/<sha>?recursive=1 (<sha> may be main).
 #                        As GitHub answers: an absent <sha> is HTTP 422 ("Invalid object requested"), an absent
 #                        main 404 (use <fixture>.status 404 for a repository that does not exist)
+#   roottrees/<owner>/<repository>/<sha>.json
+#                        gh api repos/<owner>/<repository>/git/trees/<sha>, not recursive (absent: HTTP 404)
+#   branchcommits/<owner>/<repository>/<branch>.json
+#                        gh api repos/<owner>/<repository>/commits/<branch> (absent: HTTP 404)
 #   gitcommits/<owner>/<repository>/<sha>.json
 #                        gh api repos/<owner>/<repository>/git/commits/<sha> (absent: HTTP 404, as GitHub answers
 #                        for a commit the repository does not hold)
@@ -23,7 +27,7 @@
 #                        gh api "repos/<owner>/<repository>/commits?sha=main&path=<directory>&per_page=1"
 #   compare/<owner>/<repository>/<base>...<head>.json
 #                        gh api repos/<owner>/<repository>/compare/<base>...<head>, read with --jq <filter>
-#   <fixture>.status     for contents, trees, commits and compare: present, it holds an HTTP status (404, 403,
+#   <fixture>.status     for contents, trees, root trees, branch commits, commits and compare: present, it holds an HTTP status (404, 403,
 #                        429, 500) the call answers with, in the status line gh api -i prints, and in
 #                        the exit code (1)
 #   api_calls            every gh api endpoint called, one per line
@@ -181,6 +185,11 @@ case "$1 $2" in
 		else answer "$f"; fi
 		;;
 	*/git/trees/*)
+		# git/trees/<sha> (not recursive), from $STUB/roottrees/<owner>/<repository>/<sha>.json
+		if [[ $path != *'?'* ]]; then
+			answer "$STUB/roottrees/${path%%/git/trees/*}/${path#*/git/trees/}.json"
+			exit
+		fi
 		# git/trees/<sha>?recursive=1, from $STUB/trees/<owner>/<repository>/<sha>.json
 		[[ $path == *'?recursive=1' ]] || {
 			echo "stub gh: trees needs ?recursive=1: $ep" >&2
@@ -206,6 +215,14 @@ case "$1 $2" in
 		dir=${q#sha=main&path=}
 		dir=${dir%&per_page=1}
 		answer "$STUB/commits/${path%%/commits?*}/${dir//\//_}.json"
+		;;
+	*/commits/*)
+		# commits/<branch>, from $STUB/branchcommits/<owner>/<repository>/<branch>.json
+		[[ $path != *'?'* ]] || {
+			echo "stub gh: unsupported commits query: $ep" >&2
+			exit 2
+		}
+		answer "$STUB/branchcommits/${path%%/commits/*}/${path#*/commits/}.json"
 		;;
 	*/compare/*)
 		# compare/<base>...<head>, from $STUB/compare/<owner>/<repository>/<base>...<head>.json

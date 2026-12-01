@@ -6,7 +6,8 @@
 # only one to read, and that the build job writes none (text under the build job's summary means
 # its runner was tampered with); then the approved commit; the built file (<out dir>, the build job's
 # artifact), its sha256 and the source line its release notes will start with; the manifest,
-# whose carry lines the sign job must find unchanged; the payload check (payload.sh:
+# whose carry lines the sign job must find unchanged; the framework check (framework-current.sh's
+# line, which the review job's own step wrote: the pin is upstream master's framework); the payload check (payload.sh:
 # informational here, the sign job enforces it): its verdict, which covers the install scripts
 # (derived from the source and identical, so not for the approver to read), and their text as
 # pkg will run them in a collapsed section, for reference; or, when it fails, its reason;
@@ -20,7 +21,8 @@
 # markdown; outside them are only this script's own words, the package name (packages.conf)
 # and the commit (checked). Nothing from the build goes to stderr, which is the job's log.
 # Environment: COMMIT, the approved commit (40 lower-case hex digits); PLUGIN_DIR, the
-# plugin's directory at it (plugin-source.sh); GH_REPO and GH_TOKEN for gh, which only reads.
+# plugin's directory at it, and PLUGIN_TREE, its root tree (plugin-source.sh); FRAMEWORK_LINE, the line
+# framework-current.sh printed when it passed; GH_REPO and GH_TOKEN for gh, which only reads.
 # Exits 0 once the summary is complete, whatever the payload check found; 1 when any part of
 # it cannot be made, so no approval is asked for without it (nothing is printed then).
 # Needs jq and bsdtar (libarchive-tools) with zstd, as compare-package.sh and payload.sh do.
@@ -47,6 +49,9 @@ fence() {
 pkg=$1 out=$2 rev=$3
 [[ ${COMMIT:-} =~ ^[0-9a-f]{40}$ ]] || die "COMMIT must be the approved commit, 40 lower-case hex digits"
 [[ -n ${PLUGIN_DIR:-} ]] || die "PLUGIN_DIR must name the plugin's directory at the commit (plugin-source.sh)"
+[[ -n ${PLUGIN_TREE:-} ]] || die "PLUGIN_TREE must name the commit's root tree (plugin-source.sh)"
+fwok="^framework: the pin [0-9a-f]{40} holds upstream master's Mk/, Keywords/, Templates/ and Scripts/ \\(master [0-9a-f]{40}\\)\$"
+[[ ${FRAMEWORK_LINE:-} =~ $fwok ]] || die "FRAMEWORK_LINE must be framework-current.sh's line when it passed"
 sh "$here/packages.sh" row "$pkg" >/dev/null
 file=$(bash "$here/out-dir.sh" "$pkg" "$out")
 for f in source build manifest; do
@@ -57,7 +62,7 @@ trap 'rm -rf "$work"' EXIT
 
 # gathered first, so a part that cannot be made leaves no summary at all
 payload_rc=0
-payload=$(bash "$here/payload.sh" "$pkg" "$out" "$PLUGIN_DIR" 2>&1) || payload_rc=$?
+payload=$(bash "$here/payload.sh" "$pkg" "$out" "$PLUGIN_DIR" "$PLUGIN_TREE" 2>&1) || payload_rc=$?
 tag=$(bash "$here/newest-release.sh" "$pkg" 2>/dev/null) || die "cannot find the newest release of $pkg"
 compare_rc=0 differences=''
 if [[ -n $tag ]]; then
@@ -86,6 +91,9 @@ fence "$(cat "$rev/source")"
 printf '### Manifest\n\n'
 printf 'The releases the sign job carries forward (each checked against the sha256 its notes record, and refused if any has changed since), the built package and the commit:\n\n'
 fence "$(cat "$rev/manifest")"
+printf '### Framework\n\n'
+printf 'The pinned framework is upstream master'"'"'s (checked by this job; the sign job checks again before signing):\n\n'
+fence "$FRAMEWORK_LINE"
 if ((payload_rc == 0)); then
 	printf '### Payload check: passed\n\n'
 	printf 'The package holds exactly what the plugin source at the commit installs, its install scripts included: they are derived from the source and identical, so nothing in them needs review.\n\n'

@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 cayossarian
-# verify-payload.sh <pkg> <plugin dir> <name> <version> <abi> <series> <commit>
+# verify-payload.sh <pkg> <plugin dir> <name> <version> <abi> <series> <commit> <tree>
 # Check, before a package is signed, that it holds exactly what Mk/plugins.mk install
 # makes of the plugin directory at the approved commit, without running Mk/: every
 # regular file under src/ (but top-level dot files, as "find *" skips them) lands
 # under /usr/local/, a .in file sed-substituted and without .in, a .shadow file as
 # .sample (.shadow.in both), a man/ file gzipped; modes are kept (0755 or 0644, a
 # man page 0644); /usr/local/opnsense/version/<PLUGIN_NAME> is rendered from
-# Templates/version. Its ten values, which are also the .in substitutions, are
-# derived here as plugins.mk derives them (plugins.mk:39-122, defaults.mk:42-54,
-# with build-package.sh's PLUGIN_DEVEL= and PLUGIN_ABI=<series>): PLUGIN_NAME,
+# this script's copy of Templates/version (plugins.mk:263). Its eleven values, which
+# are also the .in substitutions, are derived here as plugins.mk derives them
+# (plugins.mk:39-123, defaults.mk:42-54, with build-package.sh's PLUGIN_DEVEL=,
+# PLUGIN_ABI=<series>, PLUGIN_HASH= and PLUGIN_TREE=): PLUGIN_NAME,
 # PLUGIN_VERSION[_PLUGIN_REVISION], PLUGIN_MAINTAINER (N/A), PLUGIN_WWW
 # (https://opnsense.org/), PLUGIN_TIER (3) and PLUGIN_CONFLICTS from the Makefile,
 # the arch from the ABI, product_abi from the series, the hash from the commit (as
-# Scripts/version.sh abbreviates it, 9 characters).
+# Scripts/version.sh abbreviates it, 9 characters) and the tree, the commit's root
+# tree (as Scripts/version.sh's git rev-parse 'HEAD^{tree}' gives it), which the
+# caller reads from the checkout at the commit (plugin-source.sh).
 # Checks, failing on the first problem:
 # 0. The Makefile: plain assignments to the variables modelled, then the include;
 #    <name> is os-<PLUGIN_NAME> and <version> the version it gives. The archive, as
@@ -23,7 +26,7 @@
 #    last, pkg takes them all); only the keys pkg create writes for a plugin; the
 #    compact one is +MANIFEST without files and scripts; name, version, abi and
 #    annotation product_abi as given; every other value plugins.mk's manifest target
-#    (plugins.mk:125-150) and pkg create write, derived: origin opnsense/<name>,
+#    (plugins.mk:126-151) and pkg create write, derived: origin opnsense/<name>,
 #    comment PLUGIN_COMMENT, maintainer and www as in the version file, categories the
 #    plugin directory's parent (.CURDIR's second last word), prefix /usr/local,
 #    licenselogic single, licenses PLUGIN_LICENSE (BSD2CLAUSE), arch the ABI's legacy
@@ -36,8 +39,10 @@
 #    tab and newline, no %-escape but %25 (pkg url-decodes scripts). Not derivable, so not
 #    compared: each file's mtime, FreeBSD_version beyond its major (step 2), and the order of the @sample and
 #    @shadow expansions within a script, each of which is derived (step 5: the plist is the VM's sort).
-# 2. The version file: no key repeated, exactly the derived ten values; the
-#    annotations repeat it, and add FreeBSD_version: all digits, of the ABI's major.
+# 2. The version file: no key repeated, each value the derived one, and byte for byte
+#    what Templates/version renders (a token in it that this script does not derive
+#    is refused); the annotations repeat it, and add FreeBSD_version: all digits, of
+#    the ABI's major.
 # 3. The files: +MANIFEST's map one to one onto src/, each entry exactly the keys
 #    pkg create writes (pkg reads them in any case, so no other may stand beside
 #    them), and the archive holds exactly those and the two manifests.
@@ -76,12 +81,14 @@ die() {
 	exit 1
 }
 
-# What the install scripts are made from, copied from opnsense/plugins master (e4578ae, 2026-10-22;
-# the pinned framework 3afd667 agrees), and only what the model uses:
+# What the install scripts and the version file are made from, copied from opnsense/plugins master
+# (fb8518a, 2026-11-30, the pinned framework), and only what the model uses:
 # - Templates/actions.d, configure, models, rc.loader.d and templates, each the whole file (one line), which
-#   plugins.mk's scripts-auto appends (plugins.mk:178-223, TEMPLATESDIR);
+#   plugins.mk's scripts-auto appends (plugins.mk:179-224, TEMPLATESDIR);
+# - Templates/version, the whole file, which plugins.mk's install renders into the version file with the
+#   REPLACEMENTS (plugins.mk:263, defaults.mk:81-97);
 # - of Keywords/sample.ucl and shadow.ucl, which pkg create expands for the plist's @sample and @shadow lines
-#   (PORTSDIR=the plugins tree, plugins.mk:328; libpkg pkg_ports.c external_keyword, apply_keyword_file), the
+#   (PORTSDIR=the plugins tree, plugins.mk:329; libpkg pkg_ports.c external_keyword, apply_keyword_file), the
 #   flags and script bodies pkg reads, in the files' own UCL form, without their comment header.
 # They are never read from the tree the VM built in, which is the pinned framework (repo.conf FRAMEWORK) with
 # the package's directory copied in: a pin moved to a framework whose Templates/ or Keywords/ differ builds a
@@ -89,7 +96,7 @@ die() {
 # them each week with the pinned framework and upstream master: a template byte for byte, a keyword as
 # ucl_model reads it (--model).
 copies=(Templates/actions.d Templates/configure Templates/models Templates/rc.loader.d Templates/templates
-	Keywords/sample.ucl Keywords/shadow.ucl)
+	Templates/version Keywords/sample.ucl Keywords/shadow.ucl)
 copied() { # copied <file>: the copy of <file>
 	case $1 in
 	Templates/actions.d)
@@ -115,6 +122,23 @@ EOF
 	Templates/templates)
 		cat <<'EOF'
 if [ -f /usr/local/sbin/configctl ]; then echo -n "Reloading template %%ARG%%: "; /usr/local/sbin/configctl template reload %%ARG%%; fi
+EOF
+		;;
+	Templates/version)
+		cat <<'EOF'
+{
+    "product_abi": "%%PLUGIN_ABI%%",
+    "product_arch": "%%PLUGIN_ARCH%%",
+    "product_conflicts": "%%PLUGIN_CONFLICTS%%",
+    "product_email": "%%PLUGIN_MAINTAINER%%",
+    "product_hash": "%%PLUGIN_HASH%%",
+    "product_id": "%%PLUGIN_PKGNAME%%",
+    "product_name": "%%PLUGIN_NAME%%",
+    "product_tier": "%%PLUGIN_TIER%%",
+    "product_tree": "%%PLUGIN_TREE%%",
+    "product_version": "%%PLUGIN_PKGVERSION%%",
+    "product_website": "%%PLUGIN_WWW%%"
+}
 EOF
 		;;
 	Keywords/sample.ucl)
@@ -297,9 +321,10 @@ case ${1:-} in
 	;;
 esac
 
-[[ $# -eq 7 ]] || die "usage: verify-payload.sh <pkg> <plugin dir> <name> <version> <abi> <series> <commit>"
-pkg=$1 dir=${2%/} name=$3 version=$4 abi=$5 series=$6 commit=$7
+[[ $# -eq 8 ]] || die "usage: verify-payload.sh <pkg> <plugin dir> <name> <version> <abi> <series> <commit> <tree>"
+pkg=$1 dir=${2%/} name=$3 version=$4 abi=$5 series=$6 commit=$7 tree=$8
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "the commit must be 40 lowercase hex digits: $commit"
+[[ $tree =~ ^[0-9a-f]{40}$ ]] || die "the tree must be 40 lowercase hex digits: $tree"
 [[ $abi =~ ^FreeBSD:[0-9]+:[a-z0-9_]+$ ]] || die "the ABI must read FreeBSD:<major>:<arch>: $abi"
 [[ $series =~ ^[0-9]+\.[0-9]+$ ]] || die "the series must read <year>.<month>: $series"
 hash=${commit:0:9}
@@ -345,7 +370,7 @@ while IFS= read -r l; do
 done <"$work/makefile"
 [[ -n $included ]] || die 'Makefile: no .include "../../Mk/plugins.mk"'
 # dependencies are refused until their origin and version are derived from trusted inputs:
-# plugins.mk's manifest takes both from the build VM's pkg database (plugins.mk:140-149)
+# plugins.mk's manifest takes both from the build VM's pkg database (plugins.mk:141-150)
 nodeps="dependencies are not supported until their origin and version are derived from the verified upstream catalogue (spec -01 §3.3)"
 [[ -z ${mk[PLUGIN_DEPENDS]+set} ]] || die "Makefile: PLUGIN_DEPENDS: $nodeps"
 for v in PLUGIN_NAME PLUGIN_VERSION PLUGIN_COMMENT; do
@@ -394,7 +419,7 @@ pkgversion=${mk[PLUGIN_VERSION]}
 [[ $name == "os-$pname" ]] || die "the name $name is not os-$pname, as the Makefile names it"
 [[ $version == "$pkgversion" ]] || die "the version $version is not $pkgversion, as the Makefile gives it"
 vfile=/usr/local/opnsense/version/$pname
-# plugins.mk:77-79,110,114: each conflict and its -devel, the plugin's own -devel, os- before each, sorted
+# plugins.mk:78-80,111,115: each conflict and its -devel, the plugin's own -devel, os- before each, sorted
 read -ra words <<<"${mk[PLUGIN_CONFLICTS]:-}"
 clist=()
 for c in "${words[@]}"; do
@@ -403,12 +428,6 @@ for c in "${words[@]}"; do
 done
 clist+=("os-$pname-devel")
 conflicts=$(printf '%s\n' "${clist[@]}" | LC_ALL=C sort | paste -sd' ' -)
-want=$(jq -cn --arg abi "$series" --arg arch "${abi##*:}" --arg conflicts "$conflicts" \
-	--arg email "${mk[PLUGIN_MAINTAINER]:-N/A}" --arg hash "$hash" --arg id "$name" --arg name "$pname" \
-	--arg tier "${mk[PLUGIN_TIER]:-3}" --arg version "$pkgversion" --arg www "${mk[PLUGIN_WWW]:-https://opnsense.org/}" \
-	'{product_abi: $abi, product_arch: $arch, product_conflicts: $conflicts, product_email: $email,
-	product_hash: $hash, product_id: $id, product_name: $name, product_tier: $tier, product_version: $version,
-	product_website: $www}')
 
 # 0. the archive: names, types and attributes as libarchive reads them; bsdtar must say nothing on stderr
 bt() { # bt <output file> <bsdtar arguments>...
@@ -516,17 +535,41 @@ v=$(jq -r '.scripts // {} | to_entries
 v=$(jq -r '.scripts // {} | to_entries | map(select(.value | test("%(?!25)")))[0].key // empty' <<<"$M")
 [[ -z $v ]] || die "script $v holds a %-escape other than %25, which pkg would decode"
 
+# the tokens in Mk/defaults.mk REPLACEMENTS order (defaults.mk:81-97: sed applies them in turn), with the
+# derived values; PLUGIN_VARIANT is empty without variants
+map=$(jq -cn --arg abi "$series" --arg arch "${abi##*:}" --arg conflicts "$conflicts" \
+	--arg email "${mk[PLUGIN_MAINTAINER]:-N/A}" --arg hash "$hash" --arg id "$name" --arg name "$pname" \
+	--arg tier "${mk[PLUGIN_TIER]:-3}" --arg tree "$tree" --arg version "$pkgversion" \
+	--arg www "${mk[PLUGIN_WWW]:-https://opnsense.org/}" \
+	'[["PLUGIN_ABI", $abi], ["PLUGIN_ARCH", $arch], ["PLUGIN_CONFLICTS", $conflicts], ["PLUGIN_HASH", $hash],
+	["PLUGIN_MAINTAINER", $email], ["PLUGIN_NAME", $name], ["PLUGIN_PKGNAME", $id], ["PLUGIN_PKGVERSION", $version],
+	["PLUGIN_TIER", $tier], ["PLUGIN_TREE", $tree], ["PLUGIN_VARIANT", ""], ["PLUGIN_WWW", $www]]
+	| map(["%%" + .[0] + "%%", .[1]])')
+# the version file plugins.mk's install writes: the copy of Templates/version rendered with them (plugins.mk:263);
+# a token left in it is a value this script does not derive, so the model no longer holds
+copied Templates/version | jq -Rsj --argjson m "$map" 'reduce $m[] as $r (.; split($r[0]) | join($r[1]))' \
+	>"$work/version.want" || die "cannot render Templates/version"
+rendered=$(cat "$work/version.want")
+if [[ $rendered =~ %%[A-Za-z0-9_]+%% ]]; then
+	die "Templates/version: ${BASH_REMATCH[0]} is not a value this script derives"
+fi
+json "$work/version.want" "Templates/version as rendered"
+want=$(jq -c . "$work/version.want")
+jq -e 'type == "object" and length > 0 and all(.[]; type == "string")' <<<"$want" >/dev/null ||
+	die "Templates/version as rendered is not an object of strings"
+
 # 2. the version file
 jq -e --arg v "$vfile" '.files | type == "object" and has($v)' <<<"$M" >/dev/null || die "+MANIFEST lists no $vfile"
 [[ -n ${member[${vfile#/}]:-} ]] || die "$vfile is not in the archive"
 extract "${vfile#/}" "$work/version"
 json "$work/version" "version file"
 jq -e --argjson w "$want" 'type == "object" and keys == ($w | keys) and all(.[]; type == "string")' \
-	"$work/version" >/dev/null || die "version file: not exactly the ten product_* strings"
+	"$work/version" >/dev/null || die "version file: not exactly the product_* strings Templates/version renders"
 V=$(jq -c . "$work/version")
 for k in $(jq -r 'keys[]' <<<"$want"); do
 	is "version file: $k" "$(jq -r --arg k "$k" '.[$k]' <<<"$V")" "$(jq -r --arg k "$k" '.[$k]' <<<"$want")"
 done
+cmp -s "$work/version" "$work/version.want" || die "version file: not byte for byte what Templates/version renders"
 jq -e --argjson v "$V" '.annotations | type == "object" and del(.FreeBSD_version) == $v' <<<"$M" >/dev/null ||
 	die "+MANIFEST annotations differ from the version file"
 # FreeBSD_version: pkg create's "%d" of the build host's osversion, whose major is the ABI's
@@ -534,12 +577,6 @@ fv=$(jq -c '.annotations.FreeBSD_version' <<<"$M")
 [[ $fv =~ ^\"[0-9]+\"$ ]] || die "+MANIFEST annotation FreeBSD_version is $fv, not all digits"
 fv=${fv//\"/}
 [[ ${#fv} -gt 5 && ${fv:0:${#fv}-5} == "$major" ]] || die "+MANIFEST annotation FreeBSD_version is \"$fv\", not FreeBSD $major's"
-# the tokens in Mk/defaults.mk REPLACEMENTS order (sed applies them in turn), with the derived values;
-# PLUGIN_VARIANT is empty without variants
-map=$(jq -c '[["PLUGIN_ABI", .product_abi], ["PLUGIN_ARCH", .product_arch], ["PLUGIN_CONFLICTS", .product_conflicts],
-	["PLUGIN_HASH", .product_hash], ["PLUGIN_MAINTAINER", .product_email], ["PLUGIN_NAME", .product_name],
-	["PLUGIN_PKGNAME", .product_id], ["PLUGIN_PKGVERSION", .product_version], ["PLUGIN_TIER", .product_tier],
-	["PLUGIN_VARIANT", ""], ["PLUGIN_WWW", .product_website]] | map(["%%" + .[0] + "%%", .[1]])' <<<"$want")
 
 # 3. the file set: what install makes of src/, keyed by installed path
 (cd "$dir/src" && find . -type f -print0) >"$work/found" || die "cannot list $dir/src"
@@ -678,15 +715,15 @@ done
 v=$(jq -r '.flatsize | numbers' <<<"$M")
 [[ $v == "$flat" ]] || die "+MANIFEST flatsize is ${v:-none}, expected $flat"
 
-# 5. the install scripts, derived (spec -01 §3.5). plugins.mk's scripts target (plugins.mk:167-238) writes
-# +PRE_INSTALL, +POST_INSTALL, +PRE_DEINSTALL and +POST_DEINSTALL (PLUGIN_SCRIPTS, plugins.mk:42) from the plugin
+# 5. the install scripts, derived (spec -01 §3.5). plugins.mk's scripts target (plugins.mk:168-239) writes
+# +PRE_INSTALL, +POST_INSTALL, +PRE_DEINSTALL and +POST_DEINSTALL (PLUGIN_SCRIPTS, plugins.mk:43) from the plugin
 # directory: <script>.pre sed-substituted, the scripts-auto rules appended, <script>.post substituted and
 # appended, or <script> itself, substituted, instead of all of them. pkg create takes each file as the script
 # (pkg_create.c:568-571, pkg.c pkg_addscript), then appends what the plist's @sample and @shadow lines expand to
 # (pkg_ports.c apply_keyword_file, append_script: each with a newline; flush_script_buffer, once the plist is
 # read), and +MANIFEST stores each url-encoded, % as %25, and trimmed of blanks at both ends (pkg_manifest.c
 # urlencode, UCL_STRING_TRIM). The package must hold exactly the scripts so derived, each, as pkg decodes it,
-# byte for byte. The plist is plugins.mk's sort of its lines in the VM's locale (plugins.mk:264-282), so the
+# byte for byte. The plist is plugins.mk's sort of its lines in the VM's locale (plugins.mk:265-283), so the
 # keyword expansions are matched as a set: each exact, each once, nothing else, after the file part, whose
 # order is fixed. find -s, which orders the scripts-auto rules' entries, sorts each directory's entries by
 # name (strcoll; a locale that collates plain names otherwise than C fails here, never passes). Not modelled,
@@ -743,7 +780,7 @@ arg='%%ARG%%'
 for s in "${targets[@]}"; do
 	if [[ -e $dir/+$s.pre ]]; then sedded "$dir/+$s.pre" v && part[$s]=$v made[$s]=1; fi
 done
-# scripts-auto (plugins.mk:178-223), in its order
+# scripts-auto (plugins.mk:179-224), in its order
 sd=$dir/src
 if [[ -d $sd/etc/rc.syshook.d ]]; then
 	for k in early start; do
@@ -815,7 +852,7 @@ expand() {
 	done
 	expanded+=$in
 }
-# the plist's keyword lines (plugins.mk:264-282: a .sample source @sample, a .shadow source @shadow, the name
+# the plist's keyword lines (plugins.mk:265-283: a .sample source @sample, a .shadow source @shadow, the name
 # as installed), in plugins.mk's sort, C order here; each expansion is kept without its newline, \036 after each
 lines=()
 for p in "${installed[@]}"; do

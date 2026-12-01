@@ -9,7 +9,8 @@
 # With a commit (the full 40 hex digits the owner approved), exactly that commit is
 # built: it must be what the workflow was dispatched at (the "." row, GITHUB_SHA) or a
 # commit on the plugin repository's branch (a plugin row). Without one (the canary) the
-# branch head is built. PLUGIN_HASH is the first nine digits of that source commit.
+# branch head is built. PLUGIN_HASH is the first nine digits of that source commit, and
+# PLUGIN_TREE its root tree (the version file's product_tree).
 # For the "." row (this repository), its source line names the last commit that
 # changed the package's directory (so a later commit elsewhere in this repository
 # is not an unreleased change of the package; needs the full history), and the
@@ -86,6 +87,7 @@ if [ "$repo" = . ]; then
 	changed=$(git -c safe.directory="$PWD" log -1 --format=%H -- "$dir")
 	[ -n "$changed" ] || die "cannot find the last commit that changed $dir (a shallow checkout? check out with fetch-depth: 0)"
 	srccommit=$GITHUB_SHA
+	srctree=$(git -c safe.directory="$PWD" rev-parse --verify "$GITHUB_SHA^{tree}") || die "cannot read the tree of $GITHUB_SHA"
 	source="Built from $GITHUB_REPOSITORY, $dir, commit $changed (workflow run at $GITHUB_SHA), in"
 else
 	src=$work/src
@@ -105,14 +107,20 @@ else
 	[ -z "$links" ] || die "$dir at commit $(git -C "$src" rev-parse HEAD) holds a symbolic link"
 	cp -R "$src/$dir" "$tree/$dir"
 	srccommit=$(git -C "$src" rev-parse HEAD)
+	srctree=$(git -C "$src" rev-parse --verify "$srccommit^{tree}") || die "cannot read the tree of $srccommit"
 	source="Built from $repo, $dir, commit $srccommit, in"
 fi
 source="$source $fwline."
-# the tree's HEAD is the framework's, so name the source commit the way gitversion would (nine digits)
+# the tree's HEAD is the framework's, so name the source commit and its root tree the way gitversion would
+# (nine digits; the whole tree id)
+case $srctree in
+*[!0123456789abcdef]* | '') die "the tree of $srccommit is not 40 lower-case hex digits: $srctree" ;;
+esac
+[ ${#srctree} -eq 40 ] || die "the tree of $srccommit is not 40 lower-case hex digits: $srctree"
 hash=PLUGIN_HASH=$(printf '%.9s' "$srccommit")
 
 make -C "$tree/$dir" package PLUGIN_DEVEL= PLUGIN_ABI="$series" \
-	PLUGIN_PHP="$UPSTREAM_PHP" PLUGIN_PYTHON="$UPSTREAM_PYTHON" "$hash"
+	PLUGIN_PHP="$UPSTREAM_PHP" PLUGIN_PYTHON="$UPSTREAM_PYTHON" "$hash" PLUGIN_TREE="$srctree"
 
 set -- "$tree/$dir"/work/pkg/*.pkg
 [ $# -eq 1 ] && [ -f "$1" ] || die "expected one package, found: $*"

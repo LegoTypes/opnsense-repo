@@ -16,17 +16,19 @@ The plugins, what they do and how to install them: <https://legotypes.github.io>
 | `os-unbound-upstream` | `LegoTypes/plugins`, `main`, `dns/unbound-upstream` | catalogue, `publish` (not on the site) |
 | `os-legotypes` | this repository, `vendor/legotypes` on `main` | catalogue, `publish` |
 
+0. Before you start, look for an open `canary` issue on this repository. An "upstream master's framework would change ..." or "publish refuses: ..." finding means the pin must move first (The pinned framework): publish refuses a pin that upstream master's framework has moved past, and there is no override.
 1. Commit the change to the plugin's directory on `main` of `LegoTypes/plugins` with a `PLUGIN_VERSION` or `PLUGIN_REVISION` bump, and push it. A run whose version already has a release fails before anything is published: pkg would not see an unchanged version as an update.
 2. Start the workflow at the commit to publish, named in full. For `os-legotypes`, from `main` at its head (after a `git fetch`): `gh workflow run publish -R LegoTypes/opnsense-repo -f package=os-legotypes -f commit=$(git rev-parse origin/main)`; the run refuses any commit but the one it runs at. For a plugin, a commit on `main` of `LegoTypes/plugins`, for example `gh workflow run publish -R LegoTypes/opnsense-repo -f package=os-wan-failover -f commit=$(git -C <plugins checkout> rev-parse origin/main)`; a commit that is not on `main` of the package's repository is refused.
-3. The `build` job builds exactly that commit in FreeBSD 15, in the pinned framework, and uploads the package; it holds no secret and names no environment, and nothing it does after the VM is trusted. The `review` job then runs on a runner of its own, with this repository's scripts and GitHub's actions only: it writes the release notes' source and build lines itself (the commit and the package's directory, the framework pin in `repo.conf` and OPNsense's mirror, never the VM's lines), checks the version is new, and ends with a summary on the run's page, **build / review summary**. Read it before approving:
+3. The `build` job builds exactly that commit in FreeBSD 15, in the pinned framework, and uploads the package; it holds no secret and names no environment, and nothing it does after the VM is trusted. The `review` job then runs on a runner of its own, with this repository's scripts and GitHub's actions only: it writes the release notes' source and build lines itself (the commit and the package's directory, the framework pin in `repo.conf` and OPNsense's mirror, never the VM's lines), checks the version is new, checks that the pinned framework is upstream master's (`framework-current.sh`: the pin's `Mk/`, `Keywords/`, `Templates/` and `Scripts/` trees are master's, and the pin is an ancestor of master; otherwise the run stops here), and ends with a summary on the run's page, **build / review summary**. Read it before approving:
    - the commit, the built file with its sha256, and the source line its release notes will start with;
    - the manifest: every release that will be carried forward, with the sha256 its notes record and whether it is immutable;
-   - the payload check: whether the package holds exactly what the plugin source at the commit installs. That covers the install scripts: `verify-payload.sh` derives them from the plugin directory at the commit, as `Mk/plugins.mk` and `pkg create` make them, from its own reviewed copies of `opnsense/plugins`' `Templates/` and `Keywords/`, and refuses a package whose scripts differ by one byte (`scripts: derived from the source, identical (<n>)`). Their text is in a collapsed section for reference; there is nothing in it to review. With files, manifest, annotations and scripts all derived, what the build VM chooses is down to each file's mtime, the FreeBSD minor version in the `FreeBSD_version` annotation, and the order of the `@sample`/`@shadow` expansions within a script, each of which is derived (the plist is its own `sort`); besides those, only how the archive is packed (member order, compression, the sum's kind), which changes no content;
+   - the framework: the pin and the upstream master commit it was checked against;
+   - the payload check: whether the package holds exactly what the plugin source at the commit installs. That covers the install scripts: `verify-payload.sh` derives them from the plugin directory at the commit, as `Mk/plugins.mk` and `pkg create` make them, from its own reviewed copies of `opnsense/plugins`' `Templates/` and `Keywords/` (and renders the version file from its copy of `Templates/version`, `product_tree` being the commit's root tree), and refuses a package whose scripts differ by one byte (`scripts: derived from the source, identical (<n>)`). Their text is in a collapsed section for reference; there is nothing in it to review. With files, manifest, annotations and scripts all derived, what the build VM chooses is down to each file's mtime, the FreeBSD minor version in the `FreeBSD_version` annotation, and the order of the `@sample`/`@shadow` expansions within a script, each of which is derived (the plist is its own `sort`); besides those, only how the archive is packed (member order, compression, the sum's kind), which changes no content;
    - the material differences from the package's newest release (`compare-package.sh`, as the canary reports them);
    - the version file the package installs, and the release notes' build lines (the FreeBSD version as the build VM reported it).
 
    Everything the build made is shown as it is, in code blocks. Read that summary and no other; it opens by saying so. The build job writes no summary, and neither does the VM action at its pinned commit or the `anyvm.py` it runs (checked at `vmactions/freebsd-vm` a2f9a41f and anyvm 0.7.2), so any text under **build / build summary** means the build runner was tampered with, however much it looks like the review summary: reject the run (cancel it; do not approve).
-4. Approve the `release` environment only for the build you meant, having read only **build / review summary**; with anything under **build / build summary**, cancel the run instead. Its `sign` job holds the signing key and runs only GitHub's own actions and this repository's scripts. Before the key is staged it checks the package against the plugin source at the commit again, and refuses one that fails the payload check; it checks again that the version has no release (an approval can come hours later); it builds `pkg` from the source pinned in [`repo.conf`](repo.conf) (`PKG_TOOL_COMMIT`), and carries the other catalogue packages forward from their releases, each checked against the sha256 in its notes, refusing any change from the manifest the review job wrote. It then signs the catalogue and stamps each served tree. `publish` deploys it to Pages and, only then, records the build as the release `<package>-<version>`.
+4. Approve the `release` environment only for the build you meant, having read only **build / review summary**; with anything under **build / build summary**, cancel the run instead. Its `sign` job holds the signing key and runs only GitHub's own actions and this repository's scripts. Before the key is staged it checks the package against the plugin source at the commit again, and refuses one that fails the payload check; it checks again that the version has no release and that the pinned framework is still upstream master's (an approval can come hours later); it builds `pkg` from the source pinned in [`repo.conf`](repo.conf) (`PKG_TOOL_COMMIT`), and carries the other catalogue packages forward from their releases, each checked against the sha256 in its notes, refusing any change from the manifest the review job wrote. It then signs the catalogue and stamps each served tree. `publish` deploys it to Pages and, only then, records the build as the release `<package>-<version>`.
 5. Firewalls update from System > Firmware > Plugins, or with `pkg upgrade`.
 
 The site serves the signed repository, its public key and `packages.txt`, and no package at its root: `os-legotypes` itself installs from the signed repository (<https://legotypes.github.io/install/>).
@@ -59,17 +61,23 @@ repository holds only the plugins: `LegoTypes/plugins` has one `main`, with each
 of the framework.
 
 It is pinned so that a package's scripts and plist change only when this repository says so: `verify-payload.sh`
-derives the install scripts from its own reviewed copies of `Templates/` and `Keywords/`, and a framework that moved
-under a build would make the payload check refuse it.
+derives the install scripts and the version file from its own reviewed copies of `Templates/` and `Keywords/`, and a
+framework that moved under a build would make the payload check refuse it. The pin must also be current: `publish`
+refuses while upstream master's `Mk/`, `Keywords/`, `Templates/` or `Scripts/` differ from the pin's
+(`scripts/framework-current.sh`, in the review job and again before the key is staged; no override), so a package is
+never published in a framework upstream has already left. Move the pin first, then publish.
 
 To move it, edit `FRAMEWORK` in `repo.conf` in a reviewed commit:
 
-1. The canary says when upstream master has moved past the pin (a NOTE from `canary-constants.sh`, and a
-   "upstream master's framework would change ..." finding on each package it would change). Choose a commit of
-   `opnsense/plugins` master. The canary refuses a pin that is not an ancestor of upstream master, so a commit from
-   a fork or a branch of `opnsense/plugins` cannot be pinned.
-2. Check what changed in the four directories (the canary lists the `Templates/` and `Keywords/` differences), and
-   change the copies in `verify-payload.sh` along with them where they differ (see the canary section).
+1. The canary says when upstream master has moved past the pin: "publish refuses: ..." in `canary: upstream series`
+   (`framework-current.sh`), NOTEs from `canary-constants.sh`, and an "upstream master's framework would change ..."
+   finding on each package it would change. Choose a commit of `opnsense/plugins` master. The canary and publish
+   refuse a pin that is not an ancestor of upstream master, so a commit from a fork or a branch of
+   `opnsense/plugins` cannot be pinned.
+2. Check what changed in the four directories (`git diff --stat <pin> <new> -- Mk Keywords Templates Scripts` in a
+   clone; the canary lists the `Templates/` and `Keywords/` differences), and change `verify-payload.sh` along with
+   them: its copies where they differ (see the canary section), and its model of `Mk/` (the REPLACEMENTS, the
+   version file's values, the `plugins.mk:NN` references).
 3. Set the full 40-digit SHA, run `bash tests/run.sh`, and review the commit as any other change.
 4. Publish each plugin with a `PLUGIN_REVISION` bump: until it is republished, a package keeps the framework it was
    built in, and the canary's "a publish now would change ..." finding says so.
@@ -85,13 +93,16 @@ opens when OPNsense ships a newer series or a new FreeBSD ABI, and when the pinn
 with what `verify-payload.sh` copies of `Templates/` and `Keywords/` to derive the install scripts
 (`scripts/canary-constants.sh`; upstream master's difference is only a NOTE, and the pin must be an ancestor of
 master): a template byte for byte, a keyword file's flags and script bodies as `verify-payload.sh --model` reads them (a change to its comments is not
-reported; a line of another kind is). A material finding fails the run.
+reported; a line of another kind is). It also opens when publish would refuse the pin: upstream master's `Mk/`,
+`Keywords/`, `Templates/` or `Scripts/` differ from it (`scripts/framework-current.sh`). A material finding fails the run.
 
 The canary never publishes. A finding is acted on by a person:
 
 - **"a publish now would change ..."**: bump `PLUGIN_REVISION` in the plugin's directory on `main` and publish.
 - **"upstream master's framework would change ..."**: upstream has moved past the pin in a way that changes this
-  package. Move the pin (The pinned framework), test, bump, publish.
+  package. Publish refuses until the pin moves. Move the pin (The pinned framework), test, bump, publish.
+- **"publish refuses: ..."** (in `canary: upstream series`): upstream master's framework differs from the pin, even if
+  no package would change. Move the pin (The pinned framework); a package whose build is unchanged needs no publish.
 - **NOTE "release ... was built from a commit this repository does not hold"**: the release was built before
   `LegoTypes/plugins` was one repository with a `main`, from a commit only the retired fork had, so the canary cannot
   compare the plugin's directory. Nothing is wrong. The package's next publish builds from `main` and clears it.
