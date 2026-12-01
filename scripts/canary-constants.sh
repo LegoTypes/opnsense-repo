@@ -14,8 +14,9 @@
 # else is read: no copy of the plugin repository. Nothing read from upstream goes into the lines but plain
 # file names. Templates/version is a copy too: verify-payload.sh renders the version file from it. Exits 1 if it
 # printed a MATERIAL line, 2 if it cannot run, any command failing unexpectedly included (the ERR trap: never 1
-# without a line). A difference fails no publish; a package built from a changed file fails the payload check
-# until the copy is changed in a reviewed commit (README: The canary).
+# without a line). A difference at the pin means a package built there fails the payload check until the copy is
+# changed in a reviewed commit; a difference at master means publish refuses (framework-current.sh) until the copy
+# and FRAMEWORK move together in one reviewed commit (README: The canary).
 # gh takes the token from GH_TOKEN.
 set -eEuo pipefail
 trap 'exit 2' ERR

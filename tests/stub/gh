@@ -19,7 +19,8 @@
 #   roottrees/<owner>/<repository>/<sha>.json
 #                        gh api repos/<owner>/<repository>/git/trees/<sha>, not recursive (absent: HTTP 404)
 #   branchcommits/<owner>/<repository>/<branch>.json
-#                        gh api repos/<owner>/<repository>/commits/<branch> (absent: HTTP 404)
+#                        gh api repos/<owner>/<repository>/commits/heads/<branch> (absent: HTTP 404; commits/<name>
+#                        without heads/ is unsupported, as it could name a tag)
 #   gitcommits/<owner>/<repository>/<sha>.json
 #                        gh api repos/<owner>/<repository>/git/commits/<sha> (absent: HTTP 404, as GitHub answers
 #                        for a commit the repository does not hold)
@@ -217,12 +218,12 @@ case "$1 $2" in
 		answer "$STUB/commits/${path%%/commits?*}/${dir//\//_}.json"
 		;;
 	*/commits/*)
-		# commits/<branch>, from $STUB/branchcommits/<owner>/<repository>/<branch>.json
-		[[ $path != *'?'* ]] || {
+		# commits/heads/<branch>, from $STUB/branchcommits/<owner>/<repository>/<branch>.json
+		[[ $path != *'?'* && $path == */commits/heads/* ]] || {
 			echo "stub gh: unsupported commits query: $ep" >&2
 			exit 2
 		}
-		answer "$STUB/branchcommits/${path%%/commits/*}/${path#*/commits/}.json"
+		answer "$STUB/branchcommits/${path%%/commits/*}/${path#*/commits/heads/}.json"
 		;;
 	*/compare/*)
 		# compare/<base>...<head>, from $STUB/compare/<owner>/<repository>/<base>...<head>.json

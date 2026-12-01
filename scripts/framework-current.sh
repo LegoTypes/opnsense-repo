@@ -41,7 +41,8 @@ ghi() {
 }
 hex40() { jq -r "$1 | strings | select(test(\"\\\\A[0-9a-f]{40}\\\\z\"))" <<<"$body" 2>/dev/null || true; }
 
-ghi "repos/$repo/commits/master"
+# heads/master: the branch, never a tag that happens to be named master
+ghi "repos/$repo/commits/heads/master"
 [[ $code == 200 ]] || die "cannot read $repo master (HTTP ${code:-status missing})"
 master=$(hex40 .sha)
 [[ -n $master ]] || die "$repo master's commit is not 40 lower-case hex digits"

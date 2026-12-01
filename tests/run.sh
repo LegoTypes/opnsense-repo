@@ -419,7 +419,7 @@ expect_eq "build.yml: no ::error:: line repeats the commit as given" \
 # out-dir.sh taken before the VM ran (the VM syncs the workspace back), and the upload
 bm=$(ymarks "$B" build)
 expect_eq "build: the steps in order" "$(tr '\n' ',' <<<"$bm")" \
-	"actions/checkout,packages.sh,upstream.sh,out-dir.sh tmp:out-dir.sh,vmactions/freebsd-vm build-package.sh,tmp:out-dir.sh,actions/upload-artifact,"
+	"actions/checkout,packages.sh,upstream.sh,framework-current.sh,out-dir.sh tmp:out-dir.sh,vmactions/freebsd-vm build-package.sh,tmp:out-dir.sh,actions/upload-artifact,"
 vmstep=$(ystep "$bm" vmactions/freebsd-vm)
 expect_eq "build: the VM runs build-package.sh and nothing else" \
 	"$(yget "$B" "jobs.build.steps.$vmstep.with.run" | tr '\n' ';')" 'set -e;umask 022;sh scripts/build-package.sh "$PACKAGE" "$COMMIT";'
@@ -448,6 +448,10 @@ fw_rv=$(ystep "$rv" framework-current.sh)
 expect_eq "review: the framework is checked before the summary, and its line goes to it" \
 	"$(yget "$B" "jobs.review.steps.$fw_rv.id") $(yget "$B" "jobs.review.steps.$(ystep "$rv" summary.sh).env.FRAMEWORK_LINE")" \
 	'framework ${{ steps.framework.outputs.line }}'
+for j in build review sign; do
+	expect_eq "$j: the framework step reads GitHub with the run's token" \
+		"$(yget "$B" "jobs.$j.steps.$(ystep "$(ymarks "$B" "$j")" framework-current.sh).env.GH_TOKEN")" '${{ github.token }}'
+done
 expect_eq "review: the framework step fails the job on a refusal, and prints why" \
 	"$(yget "$B" "jobs.review.steps.$fw_rv.run" | head -1)" 'line=$(bash scripts/framework-current.sh) || { echo "$line"; exit 1; }'
 expect_eq "review: the summary reads the plugin directory and its tree from the source step" \
@@ -536,7 +540,7 @@ expect_eq "sign: and refuses anything but success before it reads the files" \
 writers() { awk -F'\t' 'index($2, "GITHUB_STEP_SUMMARY") { print $1 }' <<<"$1" | tr '\n' ' '; }
 expect_eq "build.yml: only the review job's summary step writes the job summary" "$(writers "$B")" \
 	"jobs.review.steps.$(ystep "$rv" summary.sh).run "
-for s in packages.sh upstream.sh out-dir.sh build-package.sh; do
+for s in packages.sh upstream.sh framework-current.sh out-dir.sh build-package.sh; do
 	expect_eq "build: $s, which the build job runs, names no job summary" "$(grep -c GITHUB_STEP_SUMMARY "$root/scripts/$s")" 0
 done
 awk '{ print } /^  build:$/ { b = 1 } b && /^    steps:$/ { print "      - run: echo \"## Approve\" >> \"$GITHUB_STEP_SUMMARY\""; b = 0 }' \
@@ -3003,7 +3007,7 @@ fwmoved() { echo "framework: upstream master $upmaster has moved $1/ past the pi
 fwok="framework: the pin $pin holds upstream master's Mk/, Keywords/, Templates/ and Scripts/ (master $upmaster)"
 expect_eq "framework-current: the pin's four trees are master's" "$(fwc)" "$fwok"$'\nrc=0'
 expect_eq "framework-current: master is read once, as a commit, and every later call names that commit" \
-	"$(grep -c master "$STUB/api_calls") $(grep -cxF repos/opnsense/plugins/commits/master "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/git/trees/$upmaster" "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/git/trees/$pin" "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/compare/$pin...$upmaster?per_page=1" "$STUB/api_calls")" \
+	"$(grep -c master "$STUB/api_calls") $(grep -cxF repos/opnsense/plugins/commits/heads/master "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/git/trees/$upmaster" "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/git/trees/$pin" "$STUB/api_calls") $(grep -cxF "repos/opnsense/plugins/compare/$pin...$upmaster?per_page=1" "$STUB/api_calls")" \
 	"1 1 1 1 1"
 fwtrees "$upmaster" a2 b1 c1 d1
 expect_eq "framework-current: master's Mk/ moved" "$(fwc)" "$(fwmoved Mk)"$'\nrc=1'
@@ -3060,11 +3064,14 @@ rm "$STUB/compare/opnsense/plugins/$pin...$upmaster.json"
 expect_eq "framework-current: the compare unreadable" "$(fwc)" "framework: cannot compare the pin $pin with opnsense/plugins master $upmaster (HTTP 404)"$'\nrc=2'
 reset_stub
 expect_eq "framework-current: usage" "$(fwc x)" "framework: usage: framework-current.sh"$'\nrc=2'
-# an unexpected failure (here awk) exits 2, never 0 or 1
-mkdir -p "$T/failawk"
-printf '#!/bin/sh\nexit 1\n' >"$T/failawk/awk"
-chmod 755 "$T/failawk/awk"
-expect_eq "framework-current: a command that fails unexpectedly" "$(PATH="$T/failawk:$PATH" bash "$S/framework-current.sh" >/dev/null 2>&1; echo "rc=$?")" "rc=2"
+# an unexpected failure exits 2 through the ERR trap, never 0 or 1: tr fails, which only the GitHub reads use
+# (repo.sh does not, so the pin is read and the trap, not a die, ends it: nothing is printed)
+mkdir -p "$T/failtr"
+printf '#!/bin/sh\nexit 1\n' >"$T/failtr/tr"
+chmod 755 "$T/failtr/tr"
+expect_eq "framework-current: the shim leaves repo.sh working" "$(PATH="$T/failtr:$PATH" sh "$S/repo.sh" framework)" "$pin"
+expect_eq "framework-current: a command that fails unexpectedly exits 2 through the trap, saying nothing" \
+	"[$(PATH="$T/failtr:$PATH" bash "$S/framework-current.sh" 2>/dev/null)] $(PATH="$T/failtr:$PATH" bash "$S/framework-current.sh" >/dev/null 2>&1; echo "rc=$?")" "[] rc=2"
 
 # --- canary-vm.sh and canary.sh --------------------------------------------------
 conf 'os-alpha  Org/plugins br net/alpha yes' \
@@ -3139,8 +3146,16 @@ expect_eq "canary: upstream master's framework past the pin opens the series iss
 reset_stub
 echo 500 >"$STUB/branchcommits/opnsense/plugins/master.json.status"
 out=$(canary_run)
-expect_eq "canary: a gate that cannot read GitHub opens the series issue" \
-	"$(tail -n 1 <<<"$out") $(grep -c "MATERIAL\*\*: publish refuses: cannot read opnsense/plugins master (HTTP 500)" "$STUB/issue_calls")" "opened 1"
+expect_eq "canary: a gate that cannot read GitHub opens the series issue, saying it could not check" \
+	"$(tail -n 1 <<<"$out") $(grep -c "MATERIAL\*\*: publish could not check the framework: cannot read opnsense/plugins master (HTTP 500)" "$STUB/issue_calls") $(grep -c 'publish refuses' "$STUB/issue_calls")" "opened 1 0"
+# a gate that fails saying nothing never reads as clean
+cp "$S/framework-current.sh" "$T/framework.saved"
+printf '#!/bin/sh\nexit 2\n' >"$S/framework-current.sh"
+reset_stub
+out=$(canary_run)
+expect_eq "canary: a gate that exits saying nothing opens the series issue" \
+	"$(tail -n 1 <<<"$out") $(grep -c "MATERIAL\*\*: publish could not check the framework: framework-current.sh said nothing (exit 2)" "$STUB/issue_calls")" "opened 1"
+cp "$T/framework.saved" "$S/framework-current.sh"
 rm "$cw/upstream.env"
 expect_fail "canary: refuses to run without upstream facts" canary_run
 
@@ -3438,6 +3453,14 @@ rm -rf "$T/src"
 ps "$T/fresh" "$v_head" os-vendor "$T/src" >/dev/null 2>&1 || bad "plugin-source: with a replace ref exited non-zero"
 expect_eq "plugin-source: a replace ref does not change the export" "$(cat "$T/src/vendor/v/Makefile")" "PLUGIN_NAME= v"
 gitq -C "$T/fresh" replace -d "$blob"
+# nor the tree: the commit replaced by one of another tree (the replaced commit stays HEAD's id)
+v_tree=$(git -C "$T/fresh" rev-parse "$v_head^{tree}")
+fake=$(gitq -C "$T/fresh" commit-tree -m fake "$(git -C "$T/fresh" rev-parse "$v_changed^{tree}")")
+gitq -C "$T/fresh" replace "$v_head" "$fake"
+expect_eq "plugin-source: the fixture's git reads the replaced commit's tree" "$(git -C "$T/fresh" rev-parse "$v_head^{tree}" | grep -cx "$v_tree")" 0
+rm -rf "$T/src"
+expect_eq "plugin-source: a replace ref does not change the tree" "$(ps "$T/fresh" "$v_head" os-vendor "$T/src" 2>/dev/null | sed -n 2p)" "$v_tree"
+gitq -C "$T/fresh" replace -d "$v_head"
 # refusals: an entry that is no file or link (a submodule), a directory that names a file, a commit without it
 conf 'os-vendor  .  main  vendor/v  yes' 'os-file  .  main  vendor/vfile  yes' 'os-none  .  main  vendor/none  yes'
 gitq -C "$T/fresh" update-index --add --cacheinfo "160000,$v_head,vendor/v/sub"

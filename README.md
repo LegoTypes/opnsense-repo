@@ -16,7 +16,7 @@ The plugins, what they do and how to install them: <https://legotypes.github.io>
 | `os-unbound-upstream` | `LegoTypes/plugins`, `main`, `dns/unbound-upstream` | catalogue, `publish` (not on the site) |
 | `os-legotypes` | this repository, `vendor/legotypes` on `main` | catalogue, `publish` |
 
-0. Before you start, look for an open `canary` issue on this repository. An "upstream master's framework would change ..." or "publish refuses: ..." finding means the pin must move first (The pinned framework): publish refuses a pin that upstream master's framework has moved past, and there is no override.
+0. Before you start, look for an open `canary` issue on this repository. An "upstream master's framework would change ..." or "publish refuses: ..." finding means the pin must move first, and "publish could not check the framework: ..." that GitHub could not be read (try again later) (The pinned framework): publish refuses a pin that upstream master's framework has moved past, and there is no override.
 1. Commit the change to the plugin's directory on `main` of `LegoTypes/plugins` with a `PLUGIN_VERSION` or `PLUGIN_REVISION` bump, and push it. A run whose version already has a release fails before anything is published: pkg would not see an unchanged version as an update.
 2. Start the workflow at the commit to publish, named in full. For `os-legotypes`, from `main` at its head (after a `git fetch`): `gh workflow run publish -R LegoTypes/opnsense-repo -f package=os-legotypes -f commit=$(git rev-parse origin/main)`; the run refuses any commit but the one it runs at. For a plugin, a commit on `main` of `LegoTypes/plugins`, for example `gh workflow run publish -R LegoTypes/opnsense-repo -f package=os-wan-failover -f commit=$(git -C <plugins checkout> rev-parse origin/main)`; a commit that is not on `main` of the package's repository is refused.
 3. The `build` job builds exactly that commit in FreeBSD 15, in the pinned framework, and uploads the package; it holds no secret and names no environment, and nothing it does after the VM is trusted. The `review` job then runs on a runner of its own, with this repository's scripts and GitHub's actions only: it writes the release notes' source and build lines itself (the commit and the package's directory, the framework pin in `repo.conf` and OPNsense's mirror, never the VM's lines), checks the version is new, checks that the pinned framework is upstream master's (`framework-current.sh`: the pin's `Mk/`, `Keywords/`, `Templates/` and `Scripts/` trees are master's, and the pin is an ancestor of master; otherwise the run stops here), and ends with a summary on the run's page, **build / review summary**. Read it before approving:
@@ -110,15 +110,15 @@ The canary never publishes. A finding is acted on by a person:
 - **The series issue**: see Series change.
 - **"... master's Templates/... or Keywords/... differs from verify-payload.sh's copy"** (or is not in the form
   modelled, or a file is added or missing): compare master's file with the copy (`bash scripts/verify-payload.sh
-  --copied Keywords/shadow.ucl`, and `--model <file>` for how a keyword file reads). The canary blocks nothing,
-  but a package built from the changed file fails the payload check. Once the change is understood, change the
+  --copied Keywords/shadow.ucl`, and `--model <file>` for how a keyword file reads). Publish refuses meanwhile:
+  upstream master's framework differs from the pin (`framework-current.sh`). Once the change is understood, change the
   copy in `verify-payload.sh` in a reviewed commit: a template whole, a keyword's flags and script bodies only,
   never its comment header. Change how they are used along with them (`Mk/plugins.mk`'s scripts and plist
   targets, `pkg create`), update the copies tests and fixtures in `tests/run.sh` (a template's blob id, the
-  master-shaped keyword fixtures), and run the tests. Then move `FRAMEWORK` to a
-  commit carrying the new `Templates/` and `Keywords/` in the same commit, or before the next publish: a package
-  builds in the pin's copies, so a pin still holding the old ones builds a package whose scripts differ from
-  what `verify-payload.sh` now derives, and that publish fails the payload check. Every row, `.` included,
+  master-shaped keyword fixtures), and run the tests. Move `FRAMEWORK` to a commit carrying the new
+  `Templates/` and `Keywords/` in the same commit: a package builds in the pin's copies, so a pin still holding
+  the old ones builds a package whose scripts differ from what `verify-payload.sh` now derives (the payload
+  check refuses it), and a pin behind master is refused by `framework-current.sh`. Every row, `.` included,
   builds in the pin.
 
 ## Developing a plugin

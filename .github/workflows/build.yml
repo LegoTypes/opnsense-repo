@@ -92,6 +92,13 @@ jobs:
           cat upstream.env
           sed -n 's/^\(PHP\|PYTHON\)=/UPSTREAM_\1=/p' upstream.env >> "$GITHUB_ENV"
 
+      # early, so a pin upstream master's framework has moved past costs no build; the review and sign
+      # jobs are what enforce it (this runner is the VM's, and nothing it says is trusted)
+      - name: The framework is upstream master's (early)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/framework-current.sh
+
       # the VM syncs the workspace back, scripts/ included: the out/ check runs from a copy
       # taken before it ran
       - name: Keep out-dir.sh out of the VM's reach

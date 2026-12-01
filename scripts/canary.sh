@@ -74,11 +74,15 @@ series=$(sh "$here/repo.sh" series)
 	fi
 	# publish refuses while upstream master's framework differs from the pin, so the canary says so even when
 	# no package would change
+	# (exit 1: the pin must move; anything else: the check itself could not be made, and publish refuses too)
 	rc=0
 	current=$(bash "$here/framework-current.sh") || rc=$?
-	if ((rc != 0)); then
-		[[ -z $current ]] || sed -e 's/^framework: //' -e 's/^/MATERIAL: publish refuses: /' <<<"$current"
-		[[ -n $current ]] || echo "MATERIAL: publish refuses: framework-current.sh said nothing (exit $rc)"
+	if ((rc == 1)) && [[ -n $current ]]; then
+		sed -e 's/^framework: //' -e 's/^/MATERIAL: publish refuses: /' <<<"$current"
+	elif ((rc != 0)) && [[ -n $current ]]; then
+		sed -e 's/^framework: //' -e 's/^/MATERIAL: publish could not check the framework: /' <<<"$current"
+	elif ((rc != 0)); then
+		echo "MATERIAL: publish could not check the framework: framework-current.sh said nothing (exit $rc)"
 	fi
 	printf '%s\n' "$facts"
 } >canary/series.findings
