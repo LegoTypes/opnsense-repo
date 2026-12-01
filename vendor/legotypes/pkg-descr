@@ -12,6 +12,12 @@ installed from it stay installed until removed.
 Plugin Changelog
 ================
 
+1.2_1
+
+* Rebuilt in OPNsense's current plugin framework: the version file also
+  records the source tree it was built from (product_tree). Nothing else
+  changes.
+
 1.2
 
 * configctl legotypes check: shows when the catalogue was last published,
