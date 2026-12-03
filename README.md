@@ -215,12 +215,13 @@ it already trusts. So the new fingerprint ships first, signed with the old key, 
    `trusted/legotypes.<date>`) at the new file, and run `bash tests/run.sh`. Then publish one package with a version
    or revision bump (Publishing): every publish signs the whole catalogue, so the carried-forward releases need no
    rebuild.
-5. **Update the install page.** <https://legotypes.github.io/install/> (`install/index.html` in
-   `LegoTypes/legotypes.github.io`) shows the fingerprint a new install pins by hand, in the callout and in the
-   bootstrap file's `fingerprint:` line: put the new one in both, and check it against the served key
-   (`fetch -o - https://legotypes.github.io/opnsense-repo/legotypes-pkg-signing.pub | sha256 -q`). Until then, a new
-   install pins the old key and cannot read the catalogue. Update any script of your own that bootstraps the
-   repository the same way.
+5. **Update the install page and its script.** Both are in `LegoTypes/legotypes.github.io` and give a new install the
+   fingerprint it pins: `FINGERPRINT=` in `install/install.sh`, and in `install/index.html` the callout and the
+   `fingerprint:` line of the steps by hand. Put the new one in all three, checked against the served key
+   (`fetch -o - https://legotypes.github.io/opnsense-repo/legotypes-pkg-signing.pub | sha256 -q`). The script's own
+   sha256 changes with it: update it in the page's command, run `sh tests/run.sh` there and push, then update the same
+   command in the `LegoTypes/plugins` README and run `sh tests/run.sh --live`. Until then, a new install pins the old
+   key and cannot read the catalogue. Update any script of your own that bootstraps the repository the same way.
 6. **Retire the old fingerprint** in a later `os-legotypes`: remove its file from `trusted/`. If the old private key
    leaked, do steps 1 to 5 at once, and move its file to `revoked/` instead of removing it (pkg, and `os-legotypes`'
    checks, never trust a revoked fingerprint).
