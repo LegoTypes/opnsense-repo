@@ -1129,7 +1129,7 @@ expect_eq "build commit: the named commit is built" "$(cat "$W/out/source")" "Bu
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, with an approved commit (plugin row)" \
 	"$(rg -c -w "PLUGIN_HASH=${ok:0:9}" "$W/make.args")" "1"
 expect_eq "build: PLUGIN_TREE is the nine digits of the checked-out source commit's root tree (plugin row)" \
-	"$(rg -c -x 'PLUGIN_TREE=222222222' "$W/make.args")" "1"
+	"$(rg -c -x 'PLUGIN_TREE=2b1c0d9e8' "$W/make.args")" "1"
 bp STUB_PKGS=os-alpha-1.1.pkg -- build-package.sh os-alpha >/dev/null
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, without an approved commit (plugin row)" \
 	"$(rg -c -w "PLUGIN_HASH=${commit:0:9}" "$W/make.args")" "1"
@@ -1154,7 +1154,7 @@ bp STUB_PKGS=os-vendor-1.0_2.pkg GITHUB_REPOSITORY=Org/repo "GITHUB_SHA=$ok" -- 
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, with an approved commit (\".\" row)" \
 	"$(rg -c -w "PLUGIN_HASH=${ok:0:9}" "$W/make.args")" "1"
 expect_eq "build: PLUGIN_TREE is the nine digits of the run commit's root tree, read in the workspace (\".\" row)" \
-	"$(rg -c -x 'PLUGIN_TREE=333333333' "$W/make.args")" "1"
+	"$(rg -c -x 'PLUGIN_TREE=3c4d5e6f7' "$W/make.args")" "1"
 bp STUB_PKGS=os-vendor-1.0_2.pkg GITHUB_REPOSITORY=Org/repo "GITHUB_SHA=$ok" "STUB_GIT_LOG=$W/git-dot.log" -- build-package.sh os-vendor "$ok" >/dev/null
 expect_eq "build: the \".\" row's tree is the run commit's" \
 	"$(grep -cxF -- "(cwd) rev-parse --verify $ok^{tree}" "$W/git-dot.log")" "1"
@@ -1762,8 +1762,9 @@ vp="$T/vp"
 vs="$vp/net/alpha/src"
 vu="$vp/stage/usr/local"
 vhash=${commit:0:9}
-vtree=4444444444444444444444444444444444444444
-vtreeid=${vtree:0:9}
+# no digit repeats in a row, so only its first nine digits pass as product_tree
+vtree=4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3f
+vtreeid=4d5e6f7a8
 vdef=($'PLUGIN_NAME=\t\talpha' $'PLUGIN_VERSION=\t\t1.0' $'PLUGIN_COMMENT=\t\tAlpha' \
 	$'PLUGIN_MAINTAINER=\tmaintainer@example.org' $'PLUGIN_WWW=\t\thttps://example.org/alpha/')
 vmk() { # vmk <line>...: net/alpha's Makefile, those lines and then the plugins.mk include
@@ -3639,9 +3640,9 @@ expect_fail "payload.sh: another commit than the package's" pl
 PCOMMIT=''
 expect_fail "payload.sh: no commit" pl
 unset PCOMMIT
-PTREE=5555555555555555555555555555555555555555
+PTREE=5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e
 expect_eq "payload.sh: another tree than the package's" "$(pl 2>&1)" \
-	"verify-payload.sh: version file: product_fingerprint is $vhash:$vtreeid, expected $vhash:555555555"
+	"verify-payload.sh: version file: product_fingerprint is $vhash:$vtreeid, expected $vhash:5f4e3d2c1"
 PTREE=${vhash}
 expect_eq "payload.sh: a tree that is not 40 hex digits" "$(pl 2>&1)" \
 	"payload.sh: the tree must be COMMIT's root tree, 40 lower-case hex digits (plugin-source.sh)"

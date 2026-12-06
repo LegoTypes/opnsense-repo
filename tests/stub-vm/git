@@ -86,7 +86,7 @@ clone)
 				echo "stub git: unsupported: -C $dir rev-parse $2 $3" >&2
 				exit 2
 			}
-			echo "${STUB_GIT_TREE:-2222222222222222222222222222222222222222}"
+			echo "${STUB_GIT_TREE:-2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c}"
 			;;
 		HEAD)
 			if [ -f "$dir/.head" ]; then
@@ -171,7 +171,7 @@ rev-parse)
 			;;
 		esac
 		[ -z "${STUB_GIT_LOG:-}" ] || echo "(cwd) $*" >>"$STUB_GIT_LOG"
-		echo "${STUB_GIT_TREE:-3333333333333333333333333333333333333333}"
+		echo "${STUB_GIT_TREE:-3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d}"
 	else
 		echo "stub git: unsupported: $*" >&2
 		exit 2

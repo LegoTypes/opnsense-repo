@@ -7,8 +7,8 @@
 # under /usr/local/, a .in file sed-substituted and without .in, a .shadow file as
 # .sample (.shadow.in both), a man/ file gzipped; modes are kept (0755 or 0644, a
 # man page 0644); /usr/local/opnsense/version/<PLUGIN_NAME> is rendered from
-# this script's copy of Templates/version (plugins.mk:263). Its eleven values, which
-# are also the .in substitutions, are derived here as plugins.mk derives them
+# this script's copy of Templates/version (plugins.mk:263). Its twelve keys hold eleven
+# values (product_fingerprint joins two), which are also the .in substitutions, derived here as plugins.mk derives them
 # (plugins.mk:39-123, defaults.mk:42-54, with build-package.sh's PLUGIN_DEVEL=,
 # PLUGIN_ABI=<series>, PLUGIN_HASH= and PLUGIN_TREE=): PLUGIN_NAME,
 # PLUGIN_VERSION[_PLUGIN_REVISION], PLUGIN_MAINTAINER (N/A), PLUGIN_WWW
