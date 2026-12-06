@@ -12,6 +12,12 @@ installed from it stay installed until removed.
 Plugin Changelog
 ================
 
+1.2_2
+
+* Rebuilt in OPNsense's current plugin framework: the version file
+  records the source tree in nine digits, as it does the commit, and
+  adds both together as product_fingerprint. Nothing else changes.
+
 1.2_1
 
 * Rebuilt in OPNsense's current plugin framework: the version file also
