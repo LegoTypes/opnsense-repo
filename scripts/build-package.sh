@@ -10,7 +10,8 @@
 # built: it must be what the workflow was dispatched at (the "." row, GITHUB_SHA) or a
 # commit on the plugin repository's branch (a plugin row). Without one (the canary) the
 # branch head is built. PLUGIN_HASH is the first nine digits of that source commit, and
-# PLUGIN_TREE its root tree (the version file's product_tree).
+# PLUGIN_TREE the first nine of its root tree (the version file's product_tree, and with
+# the hash its product_fingerprint).
 # For the "." row (this repository), its source line names the last commit that
 # changed the package's directory (so a later commit elsewhere in this repository
 # is not an unreleased change of the package; needs the full history), and the
@@ -111,16 +112,17 @@ else
 	source="Built from $repo, $dir, commit $srccommit, in"
 fi
 source="$source $fwline."
-# the tree's HEAD is the framework's, so name the source commit and its root tree the way gitversion would
-# (nine digits; the whole tree id)
+# the tree's HEAD is the framework's, so name the source commit and its root tree the way Scripts/version.sh
+# would (nine digits each)
 case $srctree in
 *[!0123456789abcdef]* | '') die "the tree of $srccommit is not 40 lower-case hex digits: $srctree" ;;
 esac
 [ ${#srctree} -eq 40 ] || die "the tree of $srccommit is not 40 lower-case hex digits: $srctree"
 hash=PLUGIN_HASH=$(printf '%.9s' "$srccommit")
+treeid=PLUGIN_TREE=$(printf '%.9s' "$srctree")
 
 make -C "$tree/$dir" package PLUGIN_DEVEL= PLUGIN_ABI="$series" \
-	PLUGIN_PHP="$UPSTREAM_PHP" PLUGIN_PYTHON="$UPSTREAM_PYTHON" "$hash" PLUGIN_TREE="$srctree"
+	PLUGIN_PHP="$UPSTREAM_PHP" PLUGIN_PYTHON="$UPSTREAM_PYTHON" "$hash" "$treeid"
 
 set -- "$tree/$dir"/work/pkg/*.pkg
 [ $# -eq 1 ] && [ -f "$1" ] || die "expected one package, found: $*"

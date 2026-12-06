@@ -5,7 +5,8 @@
 # product_abi, the FreeBSD major, dependency names, options, install and deinstall
 # scripts, and each file's path, mode and sha256. Not material: the commit hash and the
 # value of its root tree (in the annotations, and in the plugin's /usr/local/opnsense/version
-# file, which repeats them; product_tree added or removed is material), timestamps, flatsize, dependency versions and the FreeBSD minor (a
+# file, which repeats them, also joined as product_fingerprint; product_tree or
+# product_fingerprint added or removed is material), timestamps, flatsize, dependency versions and the FreeBSD minor (a
 # 15.0 build installs on 15.1).
 set -uo pipefail
 
@@ -45,9 +46,10 @@ out=$(jq -rn --argjson a "$a" --argjson b "$b" '
 		  else "file \($f): content changed" end)
 ') || die "cannot compare the manifests"
 
-# a version file whose only change is product_hash, the commit it was built from, or product_tree's value,
-# that commit's root tree, is not material; product_tree added or removed is
-vnorm='del(.product_hash) | if type == "object" and has("product_tree") then .product_tree = "" else . end'
+# a version file whose only change is product_hash, the commit it was built from, or the value of product_tree,
+# that commit's root tree, or of product_fingerprint, the two joined, is not material; either added or removed is
+vnorm='del(.product_hash) | if type == "object" then reduce ("product_tree", "product_fingerprint") as $k (.;
+	if has($k) then .[$k] = "" else . end) else . end'
 vfile() { tar -xOPf "$1" "$2" 2>/dev/null || tar -xOf "$1" "${2#/}" 2>/dev/null; }
 kept=''
 while IFS= read -r line; do

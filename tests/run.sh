@@ -574,6 +574,7 @@ cat >"$updir/Templates/version" <<'EOF'
     "product_arch": "%%PLUGIN_ARCH%%",
     "product_conflicts": "%%PLUGIN_CONFLICTS%%",
     "product_email": "%%PLUGIN_MAINTAINER%%",
+    "product_fingerprint": "%%PLUGIN_HASH%%:%%PLUGIN_TREE%%",
     "product_hash": "%%PLUGIN_HASH%%",
     "product_id": "%%PLUGIN_PKGNAME%%",
     "product_name": "%%PLUGIN_NAME%%",
@@ -1127,8 +1128,8 @@ bp STUB_PKGS=os-alpha-1.1.pkg -- build-package.sh os-alpha "$ok" >/dev/null
 expect_eq "build commit: the named commit is built" "$(cat "$W/out/source")" "Built from Org/plugins, net/alpha, commit $ok, in opnsense/plugins $pin."
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, with an approved commit (plugin row)" \
 	"$(rg -c -w "PLUGIN_HASH=${ok:0:9}" "$W/make.args")" "1"
-expect_eq "build: PLUGIN_TREE is the checked-out source commit's root tree (plugin row)" \
-	"$(rg -c -x 'PLUGIN_TREE=2222222222222222222222222222222222222222' "$W/make.args")" "1"
+expect_eq "build: PLUGIN_TREE is the nine digits of the checked-out source commit's root tree (plugin row)" \
+	"$(rg -c -x 'PLUGIN_TREE=222222222' "$W/make.args")" "1"
 bp STUB_PKGS=os-alpha-1.1.pkg -- build-package.sh os-alpha >/dev/null
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, without an approved commit (plugin row)" \
 	"$(rg -c -w "PLUGIN_HASH=${commit:0:9}" "$W/make.args")" "1"
@@ -1152,8 +1153,8 @@ expect_fail "build commit: an empty second argument (never the head of main)" bp
 bp STUB_PKGS=os-vendor-1.0_2.pkg GITHUB_REPOSITORY=Org/repo "GITHUB_SHA=$ok" -- build-package.sh os-vendor "$ok" >/dev/null
 expect_eq "build: PLUGIN_HASH is the source commit's nine digits, with an approved commit (\".\" row)" \
 	"$(rg -c -w "PLUGIN_HASH=${ok:0:9}" "$W/make.args")" "1"
-expect_eq "build: PLUGIN_TREE is the run commit's root tree, read in the workspace (\".\" row)" \
-	"$(rg -c -x 'PLUGIN_TREE=3333333333333333333333333333333333333333' "$W/make.args")" "1"
+expect_eq "build: PLUGIN_TREE is the nine digits of the run commit's root tree, read in the workspace (\".\" row)" \
+	"$(rg -c -x 'PLUGIN_TREE=333333333' "$W/make.args")" "1"
 bp STUB_PKGS=os-vendor-1.0_2.pkg GITHUB_REPOSITORY=Org/repo "GITHUB_SHA=$ok" "STUB_GIT_LOG=$W/git-dot.log" -- build-package.sh os-vendor "$ok" >/dev/null
 expect_eq "build: the \".\" row's tree is the run commit's" \
 	"$(grep -cxF -- "(cwd) rev-parse --verify $ok^{tree}" "$W/git-dot.log")" "1"
@@ -1744,6 +1745,12 @@ mkpkg "$T/b.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v5","perm":"0644"}
 expect_eq "compare: a version file differing only in its commit hash and product_tree's value is not material" "$(cmpk)" "rc=0"
 mkpkg "$T/a.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v1","perm":"0644"}')" "$vf" "$(vj aaaaaaa 1.0)"
 expect_eq "compare: product_tree added (a build in a newer framework) is material" "$(cmpk)" $'file /usr/local/opnsense/version/alpha: content changed\nrc=1'
+vjf() { printf '{"product_fingerprint": "%s:%s", "product_hash": "%s", "product_tree": "%s", "product_version": "%s"}' "$1" "$2" "$1" "$2" "$3"; }
+mkpkg "$T/a.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v6","perm":"0644"}')" "$vf" "$(vjf aaaaaaa 111111111 1.0)"
+mkpkg "$T/b.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v7","perm":"0644"}')" "$vf" "$(vjf bbbbbbb 222222222 1.0)"
+expect_eq "compare: a version file differing only in its commit hash, product_tree's and product_fingerprint's values is not material" "$(cmpk)" "rc=0"
+mkpkg "$T/a.pkg" "$(mod --arg f "$vf" '.files[$f] = {"sum":"1$v4","perm":"0644"}')" "$vf" "$(vjt aaaaaaa 1111 1.0)"
+expect_eq "compare: product_fingerprint added (a build in a newer framework) is material" "$(cmpk)" $'file /usr/local/opnsense/version/alpha: content changed\nrc=1'
 expect_eq "compare: not a package" "$(bash "$root/scripts/compare-package.sh" "$T/repo.conf" "$T/a.pkg" 2>/dev/null; echo "rc=$?")" "rc=2"
 
 # --- verify-payload.sh -------------------------------------------------------------
@@ -1756,6 +1763,7 @@ vs="$vp/net/alpha/src"
 vu="$vp/stage/usr/local"
 vhash=${commit:0:9}
 vtree=4444444444444444444444444444444444444444
+vtreeid=${vtree:0:9}
 vdef=($'PLUGIN_NAME=\t\talpha' $'PLUGIN_VERSION=\t\t1.0' $'PLUGIN_COMMENT=\t\tAlpha' \
 	$'PLUGIN_MAINTAINER=\tmaintainer@example.org' $'PLUGIN_WWW=\t\thttps://example.org/alpha/')
 vmk() { # vmk <line>...: net/alpha's Makefile, those lines and then the plugins.mk include
@@ -1781,8 +1789,8 @@ vsrc() {
 	printf 'Alpha\n' >"$vp/net/alpha/pkg-descr"
 }
 vver() { # vver [<jq filter>]: the version file Templates/version renders for net/alpha, byte for byte (four-space indent)
-	jq -n --arg h "$vhash" --arg t "$vtree" '{product_abi: "26.7", product_arch: "amd64", product_conflicts: "os-alpha-devel",
-		product_email: "maintainer@example.org", product_hash: $h, product_id: "os-alpha", product_name: "alpha",
+	jq -n --arg h "$vhash" --arg t "$vtreeid" '{product_abi: "26.7", product_arch: "amd64", product_conflicts: "os-alpha-devel",
+		product_email: "maintainer@example.org", product_fingerprint: ($h + ":" + $t), product_hash: $h, product_id: "os-alpha", product_name: "alpha",
 		product_tier: "3", product_tree: $t, product_version: "1.0", product_website: "https://example.org/alpha/"}' |
 		jq --indent 4 "${1:-.}"
 }
@@ -1793,7 +1801,7 @@ vstage() {
 	chmod 755 "$vu/opnsense/scripts/Alpha/run.py"
 	printf '<h1>alpha</h1>\n' >"$vu/opnsense/mvc/app/views/Alpha/index.volt"
 	: >"$vu/opnsense/.placeholder"
-	printf 'alpha 1.0 %s alpha %%%%PLUGIN_UNKNOWN%%%% %s\n' "$vhash" "$vtree" >"$vu/etc/alpha.conf"
+	printf 'alpha 1.0 %s alpha %%%%PLUGIN_UNKNOWN%%%% %s\n' "$vhash" "$vtreeid" >"$vu/etc/alpha.conf"
 	printf 'shadowed\n' >"$vu/etc/alpha.conf.sample"
 	printf 'url: https://example.org/alpha/\n' >"$vu/etc/pkg/repos/Alpha.conf.sample"
 	printf '.Dd October 1, 2026\n.Nm alpha\n' | gzip -n >"$vu/man/man8/alpha.8.gz"
@@ -2023,9 +2031,19 @@ vfail "payload: a version file with a key Templates/version does not render" "ve
 vver 'del(.product_tree)' >"$vu/opnsense/version/alpha"
 vpkg
 vfail "payload: a version file without product_tree (built in a framework before it)" "version file: not exactly the product_* strings Templates/version renders"
-vver '.product_tree = "5555555555555555555555555555555555555555"' >"$vu/opnsense/version/alpha"
+vver '.product_tree = "555555555"' >"$vu/opnsense/version/alpha"
 vpkg
-vfail "payload: a version file with a foreign product_tree" "version file: product_tree is 5555555555555555555555555555555555555555, expected $vtree"
+vfail "payload: a version file with a foreign product_tree" "version file: product_tree is 555555555, expected $vtreeid"
+vver '.product_tree = "'"$vtree"'"' >"$vu/opnsense/version/alpha"
+vpkg
+vfail "payload: a version file with the whole tree id (Scripts/version.sh before it abbreviated it)" \
+	"version file: product_tree is $vtree, expected $vtreeid"
+vver 'del(.product_fingerprint)' >"$vu/opnsense/version/alpha"
+vpkg
+vfail "payload: a version file without product_fingerprint (built in a framework before it)" "version file: not exactly the product_* strings Templates/version renders"
+vver '.product_fingerprint = "'"$vhash"':555555555"' >"$vu/opnsense/version/alpha"
+vpkg
+vfail "payload: a version file with a foreign product_fingerprint" "version file: product_fingerprint is $vhash:555555555, expected $vhash:$vtreeid"
 vver >"$vu/opnsense/version/alpha"
 jq -S . "$vu/opnsense/version/alpha" >"$T/v.json" && mv "$T/v.json" "$vu/opnsense/version/alpha"
 vpkg
@@ -2124,7 +2142,7 @@ vpass "payload: plugins.mk's defaults for PLUGIN_MAINTAINER, PLUGIN_WWW and PLUG
 vreset
 vmk "${vdef[@]}" $'PLUGIN_TIER=\t2' $'PLUGIN_REVISION=\t1'
 vver '.product_tier = "2" | .product_version = "1.0_1"' >"$vu/opnsense/version/alpha"
-printf 'alpha 1.0_1 %s alpha %%%%PLUGIN_UNKNOWN%%%% %s\n' "$vhash" "$vtree" >"$vu/etc/alpha.conf"
+printf 'alpha 1.0_1 %s alpha %%%%PLUGIN_UNKNOWN%%%% %s\n' "$vhash" "$vtreeid" >"$vu/etc/alpha.conf"
 vpkg '.version = "1.0_1"'
 VVER=1.0_1 vpass "payload: PLUGIN_TIER and PLUGIN_REVISION from the Makefile, the .in substituted with them"
 vfail "payload: a version other than the Makefile's" "the version 1.0 is not 1.0_1, as the Makefile gives it"
@@ -2537,14 +2555,14 @@ vadd "etc/rc.syshook.d/start/50 alpha.start"
 vfail "scripts: a hook named outside the plain set" "src/etc/rc.syshook.d/start/50 alpha.start: unsupported file name"
 
 # the copies: each template is opnsense/plugins master's file, byte for byte (git blob ids at opnsense/plugins
-# e4578ae and LegoTypes/plugins 3afd667, which agree); each keyword copy holds only the flags and script bodies,
+# e4578ae and LegoTypes/plugins 3afd667, which agree; Templates/version's at opnsense/plugins e8d4510, the pin); each keyword copy holds only the flags and script bodies,
 # and reads (--model) as the master-shaped fixture does, its comment header aside
 vpl() { bash "$root/scripts/verify-payload.sh" "$@"; }
 expect_eq "copied: the files verify-payload.sh holds copies of" "$(vpl --copied | tr '\n' ' ')" \
 	"Templates/actions.d Templates/configure Templates/models Templates/rc.loader.d Templates/templates Templates/version Keywords/sample.ucl Keywords/shadow.ucl "
 for c in Templates/actions.d:c5e1385c90322d621e271113f08f7ccbf3d83edf Templates/configure:c95feae6aa493038f4dd660633632a545849d8a4 \
 	Templates/models:9ccf0beb9ec0872ba40f99db87668955cf53e7ed Templates/rc.loader.d:617b2e279083b000411790492fd401cc9006664e \
-	Templates/templates:626f1c9e4aa2e723a7a83179b513b9e7520fe65a Templates/version:8f2d52bb3d9490116e5718a1549ef9500db67596; do
+	Templates/templates:626f1c9e4aa2e723a7a83179b513b9e7520fe65a Templates/version:0c6248551038b1d29e0a51da40104c51b7caa5bd; do
 	expect_eq "copied: ${c%%:*} is opnsense/plugins master's" "$(vpl --copied "${c%%:*}" | git hash-object --stdin)" "${c#*:}"
 	expect_eq "copied: ${c%%:*} is the fixture's" "$(vpl --copied "${c%%:*}" | cmp -s - "$updir/${c%%:*}"; echo $?)" 0
 done
@@ -3623,7 +3641,7 @@ expect_fail "payload.sh: no commit" pl
 unset PCOMMIT
 PTREE=5555555555555555555555555555555555555555
 expect_eq "payload.sh: another tree than the package's" "$(pl 2>&1)" \
-	"verify-payload.sh: version file: product_tree is $vtree, expected 5555555555555555555555555555555555555555"
+	"verify-payload.sh: version file: product_fingerprint is $vhash:$vtreeid, expected $vhash:555555555"
 PTREE=${vhash}
 expect_eq "payload.sh: a tree that is not 40 hex digits" "$(pl 2>&1)" \
 	"payload.sh: the tree must be COMMIT's root tree, 40 lower-case hex digits (plugin-source.sh)"

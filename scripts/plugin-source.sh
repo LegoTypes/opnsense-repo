@@ -3,8 +3,8 @@
 # plugin-source.sh <package> <dest>
 # The package's directory at COMMIT (the approved commit, 40 lower-case hex digits), for
 # verify-payload.sh to read; nothing in it is run. Prints the directory, then COMMIT's root
-# tree (40 lower-case hex digits, as Scripts/version.sh's git rev-parse 'HEAD^{tree}' gives it:
-# the version file's product_tree, which verify-payload.sh checks), one per line.
+# tree (40 lower-case hex digits; its first nine are the version file's product_tree, which
+# verify-payload.sh checks), one per line.
 # A LegoTypes/plugins row: a blob-less clone of the row's repository into <dest>, which must
 # not exist, with COMMIT checked out; COMMIT must be on the row's branch (an ancestor of its
 # tip), as build-package.sh checks in the VM, so the check holds without the VM. The "." row:

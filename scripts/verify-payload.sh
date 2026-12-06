@@ -14,9 +14,10 @@
 # PLUGIN_VERSION[_PLUGIN_REVISION], PLUGIN_MAINTAINER (N/A), PLUGIN_WWW
 # (https://opnsense.org/), PLUGIN_TIER (3) and PLUGIN_CONFLICTS from the Makefile,
 # the arch from the ABI, product_abi from the series, the hash from the commit (as
-# Scripts/version.sh abbreviates it, 9 characters) and the tree, the commit's root
-# tree (as Scripts/version.sh's git rev-parse 'HEAD^{tree}' gives it), which the
-# caller reads from the checkout at the commit (plugin-source.sh).
+# Scripts/version.sh abbreviates it, 9 characters) and the tree from <tree>, the
+# commit's root tree, which the caller reads from the checkout at the commit
+# (plugin-source.sh), abbreviated to 9 characters as Scripts/version.sh does; the
+# template joins the two as product_fingerprint.
 # Checks, failing on the first problem:
 # 0. The Makefile: plain assignments to the variables modelled, then the include;
 #    <name> is os-<PLUGIN_NAME> and <version> the version it gives. The archive, as
@@ -82,7 +83,7 @@ die() {
 }
 
 # What the install scripts and the version file are made from, copied from opnsense/plugins master
-# (fb8518a, 2026-11-30, the pinned framework), and only what the model uses:
+# (e8d4510, 2026-12-05, the pinned framework), and only what the model uses:
 # - Templates/actions.d, configure, models, rc.loader.d and templates, each the whole file (one line), which
 #   plugins.mk's scripts-auto appends (plugins.mk:179-224, TEMPLATESDIR);
 # - Templates/version, the whole file, which plugins.mk's install renders into the version file with the
@@ -131,6 +132,7 @@ EOF
     "product_arch": "%%PLUGIN_ARCH%%",
     "product_conflicts": "%%PLUGIN_CONFLICTS%%",
     "product_email": "%%PLUGIN_MAINTAINER%%",
+    "product_fingerprint": "%%PLUGIN_HASH%%:%%PLUGIN_TREE%%",
     "product_hash": "%%PLUGIN_HASH%%",
     "product_id": "%%PLUGIN_PKGNAME%%",
     "product_name": "%%PLUGIN_NAME%%",
@@ -327,7 +329,7 @@ pkg=$1 dir=${2%/} name=$3 version=$4 abi=$5 series=$6 commit=$7 tree=$8
 [[ $tree =~ ^[0-9a-f]{40}$ ]] || die "the tree must be 40 lowercase hex digits: $tree"
 [[ $abi =~ ^FreeBSD:[0-9]+:[a-z0-9_]+$ ]] || die "the ABI must read FreeBSD:<major>:<arch>: $abi"
 [[ $series =~ ^[0-9]+\.[0-9]+$ ]] || die "the series must read <year>.<month>: $series"
-hash=${commit:0:9}
+hash=${commit:0:9} treeid=${tree:0:9}
 [[ -f $pkg ]] || die "$pkg: no such file"
 [[ -f $dir/Makefile ]] || die "$dir: no Makefile"
 [[ -d $dir/src ]] || die "$dir: no src/"
@@ -539,7 +541,7 @@ v=$(jq -r '.scripts // {} | to_entries | map(select(.value | test("%(?!25)")))[0
 # derived values; PLUGIN_VARIANT is empty without variants
 map=$(jq -cn --arg abi "$series" --arg arch "${abi##*:}" --arg conflicts "$conflicts" \
 	--arg email "${mk[PLUGIN_MAINTAINER]:-N/A}" --arg hash "$hash" --arg id "$name" --arg name "$pname" \
-	--arg tier "${mk[PLUGIN_TIER]:-3}" --arg tree "$tree" --arg version "$pkgversion" \
+	--arg tier "${mk[PLUGIN_TIER]:-3}" --arg tree "$treeid" --arg version "$pkgversion" \
 	--arg www "${mk[PLUGIN_WWW]:-https://opnsense.org/}" \
 	'[["PLUGIN_ABI", $abi], ["PLUGIN_ARCH", $arch], ["PLUGIN_CONFLICTS", $conflicts], ["PLUGIN_HASH", $hash],
 	["PLUGIN_MAINTAINER", $email], ["PLUGIN_NAME", $name], ["PLUGIN_PKGNAME", $id], ["PLUGIN_PKGVERSION", $version],
